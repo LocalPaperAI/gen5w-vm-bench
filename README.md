@@ -19,8 +19,10 @@
 ---
 
 > [!IMPORTANT]
-> **No OEM firmware, eMMC images, or upstream emulator files are included in this repository.**
-> `gen5w-vm-bench` is a clean companion layer built on top of **[CloudPapi/ioniq5-gen5w_l-vm](https://github.com/CloudPapi/ioniq5-gen5w_l-vm)**. You must supply your own legally obtained Gen5W_L firmware dump on your Linux KVM host following the upstream project's instructions.
+> **Built on [CloudPapi](https://github.com/CloudPapi)'s underlying Gen5W_L VM ([CloudPapi/ioniq5-gen5w_l-vm](https://github.com/CloudPapi/ioniq5-gen5w_l-vm)).**
+> Full credit for the underlying Hyundai/Kia Gen5W_L QEMU/KVM emulator, patched kernel, Mesa software GL/Wayland stack, virtual microcontroller (`mcu_emu.py`), `vmsh.py`, CAN bridge, and `panel.py` goes to **[CloudPapi](https://github.com/CloudPapi)**.
+>
+> **No OEM firmware, eMMC images, or upstream emulator files are included in this repository.** `gen5w-vm-bench` only adds the headless remote-host wrapper, 18-tool MCP server, and native SDL3 Metal VNC viewer on top of CloudPapi's VM. You must supply your own legally obtained Gen5W_L firmware dump on your Linux KVM host.
 
 ---
 
@@ -207,11 +209,11 @@ Built specifically as a responsive desktop replacement for sluggish browser canv
 
 ---
 
-## Ecosystem & Credits
+## Credits & Ecosystem
 
-- **[CloudPapi/ioniq5-gen5w_l-vm](https://github.com/CloudPapi/ioniq5-gen5w_l-vm)** — The foundational Gen5W_L QEMU/KVM emulator, MCU emulator, CAN bridge, `vmsh.py`, and `panel.py` that this bench wraps.
-- **[LocalPaperAI/SBRIGATI](https://github.com/LocalPaperAI/SBRIGATI)** — Optional boot-acceleration mod tested on this bench (`--mods fastboot`).
-- **[LocalPaperAI/luce](https://github.com/LocalPaperAI/luce)** — Reactive dual-zone ambient lighting mod + native QtQuick touchscreen app developed & visually verified using this MCP bench.
+- **Underlying VM by [CloudPapi](https://github.com/CloudPapi) — [CloudPapi/ioniq5-gen5w_l-vm](https://github.com/CloudPapi/ioniq5-gen5w_l-vm):** Massive credit to **[CloudPapi](https://github.com/CloudPapi)** for creating and reverse-engineering the entire underlying Gen5W_L QEMU/KVM emulator, kernel patches, Mesa `llvmpipe` + Weston buffer-sharing stack, MCU emulator (`mcu_emu.py`), CAN bridge, `vmsh.py`, `push.sh`/`pull.sh`, and `panel.py`. None of this remote bench or MCP tooling would exist without their work.
+- **[LocalPaperAI/SBRIGATI](https://github.com/LocalPaperAI/SBRIGATI):** Optional boot-acceleration mod tested on this bench (`--mods fastboot`).
+- **[LocalPaperAI/luce](https://github.com/LocalPaperAI/luce):** Reactive dual-zone ambient lighting mod + native QtQuick touchscreen app developed & visually verified using this MCP bench.
 
 ## License
 

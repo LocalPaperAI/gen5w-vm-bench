@@ -67,7 +67,7 @@ What each group of tools is used for:
 
 ## 2. Cloning Upstream `ioniq5-gen5w_l-vm` & Installing `gen5w-vm-bench`
 
-Clone both repositories on the Linux KVM host and apply the `gen5w-vm-bench` host layer **before** running `make` (so `scripts/build_navi.sh` already has our lightweight `firmware/new_gui/` builder):
+Clone the underlying Gen5W_L VM by **[CloudPapi](https://github.com/CloudPapi)** (`CloudPapi/ioniq5-gen5w_l-vm`) alongside `gen5w-vm-bench` on your Linux KVM host, and apply the bench host layer **before** running `make` (so `scripts/build_navi.sh` already has our lightweight `firmware/new_gui/` builder):
 
 ```bash
 git clone https://github.com/CloudPapi/ioniq5-gen5w_l-vm.git ~/ioniq5-gen5w_l-vm
