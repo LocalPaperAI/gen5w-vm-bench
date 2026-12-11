@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "gen5w-vm": {
+      "command": "/opt/homebrew/bin/python3",
+      "args": [
+        "/ABSOLUTE/PATH/TO/gen5w-vm-bench/mcp/gen5w_mcp_server.py"
+      ],
+      "env": {
+        "GEN5W_VM_HOST": "vmuser@192.168.1.50",
+        "GEN5W_VM_DIR": "~/ioniq5-gen5w_l-vm",
+        "GEN5W_VM_PORT": "22"
+      }
+    }
+  }
+}

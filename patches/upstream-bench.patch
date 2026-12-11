@@ -1,0 +1,123 @@
+diff --git a/scripts/build_navi.sh b/scripts/build_navi.sh
+index f804dda..2b1232f 100755
+--- a/scripts/build_navi.sh
++++ b/scripts/build_navi.sh
+@@ -27,6 +27,21 @@ elif [ -d "$FW/navi" ]; then
+   sudo mkfs.ext4 -q -F -L NAVI -E root_owner=0:0 -d "$(real "$FW/navi")" "$BUILD/navi-base.img"
+   sudo chown "$(id -u):$(id -g)" "$BUILD/navi-base.img"
+   echo "$BUILD/navi-base.img" > "$BUILD/navi.base"
++elif [ -d "$FW/new_gui" ]; then
++  echo ">> building /navi theme-only image from firmware/new_gui/ …"
++  kb=$(sudo du -sk "$(real "$FW/new_gui")" | cut -f1); mib=$(( kb / 1024 * 115 / 100 + 256 ))
++  STAGE="$BUILD/navi-gui-stage"; rm -rf "$STAGE"; mkdir -p "$STAGE/system/system/new_gui"
++  cp -a "$(real "$FW/new_gui")/." "$STAGE/system/system/new_gui/"
++  rm -f "$BUILD/navi-base.img"; truncate -s ${mib}M "$BUILD/navi-base.img"
++  sudo mkfs.ext4 -q -F -L NAVI -E root_owner=0:0 -d "$STAGE" "$BUILD/navi-base.img"
++  rm -rf "$STAGE"
++  sudo chown "$(id -u):$(id -g)" "$BUILD/navi-base.img"
++  echo "$BUILD/navi-base.img" > "$BUILD/navi.base"
++  rm -f "$BUILD/navi-stock.cow"
++  "$ROOT/scripts/compose_emmc.sh" up navi >/dev/null
++  "$ROOT/scripts/compose_emmc.sh" down >/dev/null
++  echo "NAVI_DONE (new_gui only) base=$(cat "$BUILD/navi.base")"
++  exit 0
+ else
+   rm -f "$BUILD/navi.base"; echo "no firmware/navi.img or firmware/navi/ - skipping (empty /navi)"; exit 0
+ fi
+diff --git a/scripts/run_vm.sh b/scripts/run_vm.sh
+index 3370027..aee7b2e 100755
+--- a/scripts/run_vm.sh
++++ b/scripts/run_vm.sh
+@@ -88,6 +88,7 @@ python3 -c "import os;os.close(os.open('/dev/kvm',os.O_RDWR))" 2>/dev/null || SU
+ # QEMU's default of scaling the guest into whatever size the window has; the pointer stays visible
+ # (the guest only knows touches and draws no cursor).  GTK_OPTS adds or overrides options.
+ DISP="gtk,zoom-to-fit=off,show-cursor=on${GTK_OPTS:+,$GTK_OPTS}"; [ "${HEADLESS:-0}" = 1 ] && DISP=none
++VNC_ARGS=(); [ -n "${VNC:-}" ] && VNC_ARGS=(-vnc "$VNC")
+ # GPU=gl (experiment, docs/NOTES.md "A GPU-backed display"): the virtio GPU with 3D, drawn by the
+ # host's GL.  It needs a window (the host has no render node for a display without one) and a kit
+ # disk whose GL stack has the virtio driver (VMKIT=).
+@@ -110,6 +111,7 @@ $EXEC $SUDO qemu-system-x86_64 \
+   -device "$VGA",xres="$SCREEN_W",yres="$SCREEN_H" \
+   -device virtio-tablet-pci \
+   -display "$DISP" \
++  "${VNC_ARGS[@]}" \
+   -serial unix:"$RUN/bt.sock",server=on,wait=off \
+   -serial unix:"$RUN/micom.sock",server=on,wait=off \
+   -serial unix:"$RUN/console.sock",server=on,wait=off \
+diff --git a/tools/checkpoint.sh b/tools/checkpoint.sh
+index b0b4667..c5b9d5d 100755
+--- a/tools/checkpoint.sh
++++ b/tools/checkpoint.sh
+@@ -3,5 +3,6 @@
+ #   tools/checkpoint.sh save <tag> | load <tag> | list | delete <tag>
+ # What a checkpoint holds and what it does not: the head of tools/checkpoint.py.
+ D="$(cd "$(dirname "$0")" && pwd)"; RUN="${RUN:-$(dirname "$D")/run}"
+-# sudo: the QMP socket belongs to root, like the QEMU that created it
+-exec sudo RUN="$RUN" python3 "$D/checkpoint.py" "$@"
++# sudo only if the QMP socket is not accessible by the invoking user
++S="sudo"; [ -r "$RUN/qmp.sock" ] && [ -w "$RUN/qmp.sock" ] && S=""
++exec $S env RUN="$RUN" python3 "$D/checkpoint.py" "$@"
+diff --git a/tools/guest.sh b/tools/guest.sh
+index 9c59c00..4bb05c2 100755
+--- a/tools/guest.sh
++++ b/tools/guest.sh
+@@ -9,4 +9,5 @@
+ # the next call.  Details: tools/vmsh.py.
+ # Do not run `LayerManagerControl get scene`: it crashes the firmware's compositor.
+ D="$(cd "$(dirname "$0")" && pwd)"; RUN="${RUN:-$(dirname "$D")/run}"
+-exec sudo python3 "$D/vmsh.py" "$RUN/sh.sock" "$@"
++S="sudo"; [ -r "$RUN/sh.sock" ] && [ -w "$RUN/sh.sock" ] && S=""
++exec $S python3 "$D/vmsh.py" "$RUN/sh.sock" "$@"
+diff --git a/tools/mcuctl.sh b/tools/mcuctl.sh
+index 9aa5cae..eba4714 100755
+--- a/tools/mcuctl.sh
++++ b/tools/mcuctl.sh
+@@ -6,8 +6,9 @@
+ # not accept the command ("error: …", "unknown command", "not connected"); the reason is on stderr.
+ RUN="${RUN:-$(cd "$(dirname "$0")/.." && pwd)/run}"
+ [ $# -gt 0 ] || { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+-# sudo: the socket belongs to root, like the emulator that created it
+-exec sudo python3 -c '
++# sudo only if the socket is not accessible by the invoking user
++S="sudo"; [ -r "$RUN/mcu-ctl.sock" ] && [ -w "$RUN/mcu-ctl.sock" ] && S=""
++exec $S python3 -c '
+ import socket, sys
+ s = socket.socket(socket.AF_UNIX); s.settimeout(10); r = b""
+ try:
+diff --git a/tools/pull.sh b/tools/pull.sh
+index a95b921..03aaf7c 100755
+--- a/tools/pull.sh
++++ b/tools/pull.sh
+@@ -87,14 +87,15 @@ case $rc in
+ esac
+ # On the host.  QEMU writes the image with O_DIRECT (cache=none), so it is read the same way and
+ # not through pages cached before the unit wrote.  The token shows the header is this call's.
+-direct=direct; sudo dd if="$RUN/dev.img" of=/dev/null bs=$HDR count=1 iflag=direct status=none 2>/dev/null ||
++S="sudo"; [ -r "$RUN/dev.img" ] && S=""
++direct=direct; $S dd if="$RUN/dev.img" of=/dev/null bs=$HDR count=1 iflag=direct status=none 2>/dev/null ||
+   direct=fullblock                      # a file system without O_DIRECT (QEMU would not use cache=none on it)
+-read -r magic tok len < <(sudo dd if="$RUN/dev.img" bs=$HDR count=1 iflag=$direct status=none | tr -d '\0' | head -n1) || true
++read -r magic tok len < <($S dd if="$RUN/dev.img" bs=$HDR count=1 iflag=$direct status=none | tr -d '\0' | head -n1) || true
+ { [ "${magic:-}" = VMPULL1 ] && [ "${tok:-}" = "$token" ] && [[ ${len:-} =~ ^[0-9]+$ ]] && [ "$len" -le $((size - HDR)) ]; } ||
+   die "no header of this call on $RUN/dev.img (is it the image the running unit uses?)"
+ mkdir -p "$dst"
+ # whole blocks are read; what follows the archive is dropped (-i: several archives in a row)
+-sudo dd if="$RUN/dev.img" bs=1M iflag=$direct,skip_bytes skip=$HDR count=$(((len + 1048575) / 1048576)) status=none |
++$S dd if="$RUN/dev.img" bs=1M iflag=$direct,skip_bytes skip=$HDR count=$(((len + 1048575) / 1048576)) status=none |
+   { head -c "$len"; cat >/dev/null; } | tar xf - -i -C "$dst" || die "unpacking into $dst failed"
+ [ $rc = 0 ] || die "some files could not be read in the unit (messages above); the rest is in $dst"
+ echo "files now in $dst: $(ls "$dst" | wc -l)"
+diff --git a/tools/push.sh b/tools/push.sh
+index f100f9f..73c8171 100755
+--- a/tools/push.sh
++++ b/tools/push.sh
+@@ -19,7 +19,8 @@ mkdir -m 700 "$tmp/in"                          # the archive's "." entry sets t
+ for f in "$@"; do cp -a "$f" "$tmp/in/"; done
+ tar cf "$tmp/a.tar" -C "$tmp/in" .
+ [ "$(stat -c%s "$tmp/a.tar")" -le "$(stat -c%s "$RUN/dev.img")" ] || die "too large for the exchange disk"
+-sudo dd if="$tmp/a.tar" of="$RUN/dev.img" conv=notrunc,fsync status=none
++S="sudo"; [ -w "$RUN/dev.img" ] && S=""
++$S dd if="$tmp/a.tar" of="$RUN/dev.img" conv=notrunc,fsync status=none
+ # In the unit: the exchange disk is the virtio disk with the serial "devx".  Its cached blocks are
+ # dropped first, the host has written behind the unit's back.  The exit status says what failed.
+ # (VMSH_EXCHANGE names the device instead; the tests have a plain file there.)

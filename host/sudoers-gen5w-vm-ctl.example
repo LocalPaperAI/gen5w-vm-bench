@@ -1,0 +1,5 @@
+# Install to /etc/sudoers.d/gen5w-vm-ctl (chmod 0440, validated with `visudo -c`).
+# Grants ONLY the locked-down VM lifecycle wrapper — never blanket NOPASSWD: ALL.
+# Replace <VM_USER> with your Linux KVM host username (host/install-host.sh does this automatically).
+
+<VM_USER> ALL=(root) NOPASSWD: /usr/local/sbin/gen5w-vm-ctl

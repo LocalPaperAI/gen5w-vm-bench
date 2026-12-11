@@ -1,0 +1,10 @@
+# Local env & build artifacts
+.env
+build/
+client/build/
+__pycache__/
+*.pyc
+*.o
+*.png
+*.jpg
+.DS_Store
