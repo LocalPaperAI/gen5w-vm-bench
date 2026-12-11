@@ -3,7 +3,7 @@
 This guide walks through the **entire** server-side workflow from a bare x86-64 Linux machine to a running, agent-ready Hyundai / Kia Gen5W_L head-unit VM:
 
 1. [Hardware, BIOS VT-x/AMD-V & Host Packages](#1-hardware-bios-vt-xamd-v--host-packages)
-2. [Cloning Upstream `ioniq5-gen5w_l-vm` & Installing `gen5w-vm-bench`](#2-cloning-upstream-ioniq5-gen5w_l-vm--installing-gen5w-vm-bench)
+2. [Installing `gen5w-vm-bench` Alongside the Underlying VM](#2-installing-gen5w-vm-bench-alongside-the-underlying-vm)
 3. [Extracting & Staging Your Firmware (`rootfs.tar.gz`, `new_gui/`, Car Profile)](#3-extracting--staging-your-firmware-rootfstargz-new_gui-car-profile)
 4. [Building the VM Images (`make`: Kernel, Mesa, 17-Partition eMMC, `/navi`)](#4-building-the-vm-images-make-kernel-mesa-17-partition-emmc-navi)
 5. [Unpacking `build/rootfs-ro/` for Offline MCP Static Analysis](#5-unpacking-buildrootfs-ro-for-offline-mcp-static-analysis)
@@ -65,12 +65,11 @@ What each group of tools is used for:
 
 ---
 
-## 2. Cloning Upstream `ioniq5-gen5w_l-vm` & Installing `gen5w-vm-bench`
+## 2. Installing `gen5w-vm-bench` Alongside the Underlying VM
 
-Clone the underlying Gen5W_L VM by **[CloudPapi](https://github.com/CloudPapi)** (`CloudPapi/ioniq5-gen5w_l-vm`) alongside `gen5w-vm-bench` on your Linux KVM host, and apply the bench host layer **before** running `make` (so `scripts/build_navi.sh` already has our lightweight `firmware/new_gui/` builder):
+With your checkout of **[CloudPapi](https://github.com/CloudPapi)**'s underlying Gen5W_L VM placed at `~/ioniq5-gen5w_l-vm`, clone `gen5w-vm-bench` on the Linux KVM host and apply the bench host layer **before** running `make` (so `scripts/build_navi.sh` already has our lightweight `firmware/new_gui/` builder):
 
 ```bash
-git clone https://github.com/CloudPapi/ioniq5-gen5w_l-vm.git ~/ioniq5-gen5w_l-vm
 git clone https://github.com/LocalPaperAI/gen5w-vm-bench.git ~/gen5w-vm-bench
 
 cd ~/gen5w-vm-bench

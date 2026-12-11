@@ -1,6 +1,6 @@
 # Architecture & Internals
 
-This document explains how `gen5w-vm-bench` connects a macOS/Linux workstation and AI coding agents to a headless Linux x86-64 KVM host running the underlying Gen5W_L VM created by **[CloudPapi](https://github.com/CloudPapi)** (**[CloudPapi/ioniq5-gen5w_l-vm](https://github.com/CloudPapi/ioniq5-gen5w_l-vm)**).
+This document explains how `gen5w-vm-bench` connects a macOS/Linux workstation and AI coding agents to a headless Linux x86-64 KVM host running the underlying Gen5W_L VM created by **[CloudPapi](https://github.com/CloudPapi)**.
 
 ---
 

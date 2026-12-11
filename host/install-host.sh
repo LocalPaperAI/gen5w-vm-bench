@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-command Linux KVM host setup for gen5w-vm-bench.
-# Applies the upstream non-root socket + VNC + new_gui patch to CloudPapi/ioniq5-gen5w_l-vm,
+# Applies the non-root socket + VNC + new_gui patch to your Gen5W_L VM checkout (by CloudPapi),
 # installs tools/mcp_helper.py, and configures /usr/local/sbin/gen5w-vm-ctl + least-privilege sudoers.
 #
 # Usage:
@@ -12,8 +12,8 @@ VM_ROOT="${1:-$HOME/ioniq5-gen5w_l-vm}"
 VM_USER="${SUDO_USER:-$USER}"
 
 [[ -d "$VM_ROOT/tools" && -x "$VM_ROOT/start.sh" ]] || {
-    echo "ERROR: $VM_ROOT does not look like a CloudPapi/ioniq5-gen5w_l-vm checkout." >&2
-    echo "Clone it first: git clone https://github.com/CloudPapi/ioniq5-gen5w_l-vm \"$VM_ROOT\"" >&2
+    echo "ERROR: $VM_ROOT does not look like a Gen5W_L VM checkout (missing tools/ or start.sh)." >&2
+    echo "Pass the path to your VM directory: $0 /path/to/ioniq5-gen5w_l-vm" >&2
     exit 1
 }
 
