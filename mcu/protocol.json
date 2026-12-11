@@ -1,0 +1,505 @@
+{
+  "_comment": "What is known about the microcontroller (micom) protocol of the head unit, and how well. Read by mcu/protocol.py (python3 mcu/protocol.py check | list [status] | show <id>), by the emulator (the \"reply\" values are the base of what it answers; \"replies\" in rules.json go on top) and by tools/hwkey.sh (the keys). Keys that start with _ are notes, at every level. Opcode names are in opcodes.json and events.json; the wire format is at the head of mcu_emu.py.",
+  "_status": "established: checked against the running firmware - a value was changed or a frame sent, and what the firmware did with it was read. inferred: read from the firmware's code or logs - the VM's or those of a real car - or carried over from earlier work; not checked by changing it. placeholder: made up so that the firmware keeps going - never a value. The status of a request is that of its reply as the emulator sends it, taken as a whole (for a request that is not answered: of what is said about the request). Fields have their own status, which can be better or worse than that of the reply around them: 0209 has one established byte and one that is only read from a car's log, 0211 has established byte positions and no known value.",
+  "_fields": "\"fields\" describe the payload of a reply, of an event or of a CAN frame; \"request\" describes the payload of the request itself, and \"seen_by\" then names who sends it. \"at\" is the byte offset in the payload, \"size\" the number of bytes (1 when left out), \"mask\" a bit mask in hex over those bytes. Several entries may name the same byte.",
+  "_not_listed": "A request without an entry here gets a placeholder or nothing: every other 0x02xx is answered with default_ask from rules.json (zeros), the Set commands listed under set_with_reply in rules.json with an echo of their own payload. tools/mcuctl.sh placeholders lists the ones the firmware actually asks.",
+
+  "requests": {
+    "0105": {
+      "status": "placeholder",
+      "what": "Sent when the user confirms \"leave factory mode\". The emulator then stores user mode in the microcontroller's memory, and 0209 reports it from then on.",
+      "request": [
+        {"at": 0, "what": "02 in the confirmation, which is sent as [02 00]; the emulator acts on this value only", "status": "established", "seen_by": "the settings application (AppSetup)", "evidence": "seen on the wire at the confirmation; 0209 was then checked both ways (docs/NOTES.md, \"Using it\")"}
+      ],
+      "evidence": "The reply is an echo of the request (set_with_reply in rules.json): the daemon waits for a reply to this Set command, and its layout is not known.",
+      "notes": "After the confirmation the \"switching to user mode\" popup stays open. Whether that is a missing reaction of the microcontroller to this request has not been looked at (docs/PLAN.md, backlog)."
+    },
+    "014f": {
+      "status": "inferred",
+      "what": "The firmware asks for the power condition. A real microcontroller answers at once with the event 8340 (one byte), and so does the emulator: 2f with the ignition on, 00 with --ignition off (IGNITION=0 ./start.sh).",
+      "request": [
+        {"at": 0, "what": "01 in every request seen", "status": "inferred", "evidence": "the emulator's trace of the test unit and the car's log: twice in every boot, a few seconds apart, around the launcher's boot-complete (0191)"}
+      ],
+      "evidence": "In the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\") every 014f is followed by an 8340 within the same log line's time, 12 of 12 in one log set. In the VM (2026-11-17): with 00 the home application answers a tap on EV with \"the vehicle must be switched on\"; with 2f (or the single IGN3 bit) the EV screen opens, in the first boot and after a reset.",
+      "notes": "Which program sends the request was not looked up. The request itself gets no reply."
+    },
+    "0164": {
+      "status": "inferred",
+      "what": "\"SetHWPeripheralReset\" (the emulator's name table). Not answered.",
+      "evidence": "In the VM with the owner's car profile (PROFILE=car) on 2026-11-18: [01], every 25 s from 43 s after the start, in two runs; the unit kept running. Not seen without the profile. In the owner's car: once in three sessions of its log, as [00 00].",
+      "notes": "Which peripheral is reset and why it is asked for again and again in the VM is not known: presumably one the car's configuration names and the VM does not answer for."
+    },
+    "0191": {
+      "status": "inferred",
+      "what": "The launcher's boot-complete message. Not answered.",
+      "evidence": "Seen in every boot, 15-26 s after its start in the test unit (docs/NOTES.md, \"What was run in a unit\"); scripts/smoke_test.sh and tools/boothealth.py take it as the end of the boot. That it means boot-complete is taken from its name and from when it arrives.",
+      "notes": "Payloads seen: 04 and 05. What the byte says is not known."
+    },
+    "0197": {
+      "status": "inferred",
+      "what": "Sent when the language is changed in the settings. Not answered. The emulator stores the value and writes it into the boot info (0201) from then on.",
+      "request": [
+        {"at": 0, "what": "the language, as a number (10 in the boot info this VM was brought up with)", "status": "inferred", "evidence": "seen on the wire after a language change in the settings; which number is which language is not recorded"}
+      ],
+      "evidence": "docs/NOTES.md, \"Using it\": the unit keeps the language in the microcontroller and gets it back in the boot info on the next start. That a real microcontroller does it this way is the emulator's model, not something compared with one."
+    },
+    "019a": {
+      "status": "established",
+      "what": "The SoC's heartbeat, sent every 5 s. Not answered.",
+      "evidence": "docs/NOTES.md, \"micom UART protocol (verified against the running daemon)\".",
+      "notes": "The emulator does nothing when the heartbeat stops; what a real microcontroller does then is not known (docs/PLAN.md, backlog)."
+    },
+    "01aa": {
+      "status": "established",
+      "what": "The SoC asks the microcontroller to reset it. Never answered: the emulator resets the VM through QMP (--no-reset: only logs it), and reports a restart loop after three requests within 90 s.",
+      "request": [
+        {"at": 0, "what": "who asks. 00: the compositor (Weston) exited - /etc/weston-crash.sh", "status": "established", "seen_by": "the firmware's own script", "evidence": "seen on the wire as [00] when the compositor exited or was killed (docs/NOTES.md, \"Display mode in a QEMU window\" and \"What was run in a unit\")"},
+        {"at": 0, "what": "06: a kernel panic record was found - /etc/pstore-reboot.sh", "status": "inferred", "seen_by": "the firmware's own script", "evidence": "read from the script; not seen on the wire"}
+      ],
+      "evidence": "In the test unit: killall weston, the request, the reset through QMP, and the unit booted again (docs/NOTES.md, \"What was run in a unit\")."
+    },
+    "0201": {
+      "status": "inferred",
+      "what": "The boot info: 35 bytes of variant coding. The launcher parses them and passes the values on to every application as arguments (-cv: -vv: -sv: ...); they decide which applications are started.",
+      "reply": "00 00 08 26 05 00 00 05 13 0a 00 00 03 c8 14 00 00 00 00 00 00 00 00 00 00 00 0a 00 01 00 00 00 00 00 00",
+      "computed": "The template with the language stored from 0197 written to byte 26, and --can-type (CAN_TYPE in config/unit.conf) to bits 7-6 of byte 32. Without a template there is no reply: zeros would be read as variant coding.",
+      "fields": [
+        {"at": 0, "what": "booting type", "status": "established", "seen_by": "the home application (its log)", "evidence": "followed a position pattern in two boots (docs/NOTES.md, \"Boot info (0201): positions checked\")"},
+        {"at": 1, "what": "power status, logged as \"Power Status\": with 02 the unit boots with a dark screen, with 03 (and with the template's 00) the screen comes on", "status": "established", "seen_by": "the clock application (its log); which program keeps the screen dark was not looked up", "evidence": "the car's boot info sent in a test unit on 2026-11-17 with only this byte changed: 02 dark, 03 picture. In the car 02 comes with boots without ACC (the unit woken by a door or for charging), 03 with the car switched on"},
+        {"at": 2, "mask": "07", "what": "buyer, the launcher's argument -by:", "status": "established", "seen_by": "AppLauncher (MicomInterface::parseMicomBootInfo)", "evidence": "position pattern in two boots, read from the applications' arguments. Where exactly the buyer bits end and the eco bits begin is not resolved"},
+        {"at": 2, "mask": "78", "what": "eco type, passed on as the masked value (0x08 gives 8, 0x21 gives 32), argument -et:; bit 7 is not part of it (a car's 0x88 gave -et:8)", "status": "established", "seen_by": "AppLauncher (MicomInterface::parseMicomBootInfo)", "evidence": "position pattern in two boots, read from the applications' arguments. Bit 3 belongs to the eco type; bits 4, 6 and 7 were not set alone"},
+        {"at": 3, "what": "vehicle variant, argument -vv: (38 here)", "status": "established", "seen_by": "AppLauncher (MicomInterface::parseMicomBootInfo)", "evidence": "position pattern in two boots, read from the applications' arguments"},
+        {"at": 4, "what": "country, argument -cv: (5 here)", "status": "established", "seen_by": "AppLauncher (MicomInterface::parseMicomBootInfo)", "evidence": "position pattern in two boots, read from the applications' arguments"},
+        {"at": 5, "size": 4, "what": "system variant, 32 bits, high byte first, argument -sv: (1299 here; an odd value makes ApplicationManager build the key table of a navigation unit)", "status": "established", "seen_by": "AppLauncher (MicomInterface::parseMicomBootInfo)", "evidence": "position pattern in two boots, read from the applications' arguments; the remark about odd values is read from the binary (see keys)"},
+        {"at": 9, "what": "not the language: the earlier VM's values had the language here too, a car with language 10 sends 01. The emulator leaves the template's value since 2026-11-17", "status": "inferred", "evidence": "carried over from the earlier VM; nothing was seen to follow this byte in the pattern boots"},
+        {"at": 12, "what": "display type, argument -dt: (3 here)", "status": "established", "seen_by": "AppLauncher (MicomInterface::parseMicomBootInfo)", "evidence": "position pattern in two boots, read from the applications' arguments"},
+        {"at": 13, "size": 2, "what": "the car's states at the time of the boot, bit for bit as bytes 0 and 1 of the reply to 029a", "status": "inferred", "evidence": "the owner's car: the twelve boot infos in its log carry the same pairs as the 029a replies of the same time ([0a 44] woken without ACC, [eb 54] switched on)"},
+        {"at": 26, "what": "language, argument -l: (10 here); the emulator writes the language stored from 0197", "status": "established", "seen_by": "AppLauncher (MicomInterface::parseMicomBootInfo)", "evidence": "position pattern in two boots, read from the applications' arguments"},
+        {"at": 27, "what": "eCall status", "status": "inferred", "seen_by": "the clock application (its log)", "evidence": "seen in one pattern boot only"},
+        {"at": 29, "what": "time format", "status": "established", "seen_by": "the home and the clock application (their logs)", "evidence": "position pattern in two boots"},
+        {"at": 32, "mask": "c0", "what": "vehicle network generation, the home application's ENUM_CAN_TYPE: 0 CAN 2, 1 CAN 3 low, 2 CAN 3 high, 3 CAN 3 high extended. It decides which CAN messages the applications use", "status": "established", "seen_by": "AppHomeScreen (AppHomeEngine::loadBootInfoFromAppLauncher)", "evidence": "static analysis, confirmed by the application's log line \"CAN type: 2\" after setting it (docs/NOTES.md, \"From a button to the car, and back\")"},
+        {"at": 34, "what": "product number, argument -pi:", "status": "established", "seen_by": "AppLauncher (MicomInterface::parseMicomBootInfo)", "evidence": "position pattern in two boots, read from the applications' arguments"}
+      ],
+      "evidence": "The value was arrived at during the earlier research VM work and is not a capture from a unit's microcontroller. With it the launcher starts the applications with -cv:5 -vv:38 -sv:1299 -dt:3 -l:10 ... -et:8 and brings up the navigation (docs/NOTES.md, \"Variant coding gates the app set\"). Which byte is which argument was checked later with position patterns (\"Boot info (0201): positions checked\").",
+      "notes": "The value selects the NE / EV / EU navigation variant. Without an answer the launcher parses defaults (-cv:0 -vv:0 ...) and the navigation is in no launch group. The template is not a car's: the owner's IONIQ 5 reports CAN type 2, display type 4 and another system variant (tools/carlog.py profile takes a car's boot info into a local profile). Bytes 13 and 14 of the template ([c8 14]) are from before their meaning was known and do not follow the ignition; no reader of them was seen. Not resolved: the bit fields behind \"Modem\", \"AMP\" and \"RearCareMode\" in the home application's log; byte 28, which is not zero in the template; bit 7 of byte 2, set in the car; how the eco value 8 relates to the kernel parameter micom.eco_type=3."
+    },
+    "0206": {
+      "status": "placeholder",
+      "what": "The version of an external amplifier, by the name of the settings application's function. One byte is read.",
+      "fields": [
+        {"at": 0, "what": "the settings application's \"mmus res\" for the external amplifier version", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 8 bytes, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "0209": {
+      "status": "established",
+      "what": "Factory mode or user mode. A factory-fresh unit is in factory mode and offers \"switch to user mode\" on the home screen.",
+      "computed": "Two bytes: byte 0 from the microcontroller's memory (user mode is stored when 0105 [02 ..] arrives), byte 1 is 02.",
+      "fields": [
+        {"at": 0, "what": "0 = factory mode, 1 = user mode", "status": "established", "seen_by": "the home application; the standby clock asks too", "evidence": "verified both ways in the VM (docs/NOTES.md, \"Using it\")"},
+        {"at": 1, "what": "02 or 03 in the car; the emulator sends 02. What it means is not known", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): [01 02] 77 times, [01 03] 49 times, never another length"}
+      ],
+      "evidence": "Byte 0 was verified both ways in the VM. The length of two bytes is the car's; until 2026-11-17 the emulator sent 64 bytes, byte 0 followed by placeholder zeros, and the applications took that as well."
+    },
+    "020a": {
+      "status": "placeholder",
+      "what": "A support flag set the navigation application asks for.",
+      "fields": [
+        {"at": 0, "what": "the navigation application's \"response data\"", "status": "inferred", "seen_by": "DLT application ExSL", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 1 byte, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "0210": {
+      "status": "placeholder",
+      "what": "Sound setup. The settings application stores most of these bytes as its sound settings.",
+      "fields": [
+        {"at": 7, "what": "sound setting \"QuantumLogic sound\"", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 8, "what": "sound setting \"live dynamic\"", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 9, "what": "sound setting \"touch tone\"", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"},
+        {"at": 10, "what": "sound setting \"navigation priority\"", "status": "inferred", "seen_by": "DLT application AST-, APPH", "evidence": "the probe named in this request's evidence"},
+        {"at": 13, "what": "sound setting \"Clari-Fi\"", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 14, "what": "sound setting \"navigation guidance during a call\"", "status": "inferred", "seen_by": "DLT application AST-, AppM, MZVR", "evidence": "the probe named in this request's evidence"},
+        {"at": 15, "what": "sound setting \"reverse beep priority\"", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"},
+        {"at": 16, "what": "sound setting \"start-up volume control\"", "status": "inferred", "seen_by": "DLT application AST-, BT--", "evidence": "the probe named in this request's evidence"},
+        {"at": 18, "what": "engine sound mode", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"},
+        {"at": 26, "what": "quiet mode state, in the home application's rear-seat model", "status": "inferred", "seen_by": "DLT application APPH", "evidence": "the probe named in this request's evidence"},
+        {"at": 34, "what": "ADAS warning priority", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"},
+        {"at": 35, "what": "sound setting \"last audio play\"", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"},
+        {"at": 37, "what": "a byte the settings application copies on unnamed (\"mmusData\")", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"},
+        {"at": 38, "what": "engine sound, accelerator pedal", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 45 bytes, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "0211": {
+      "status": "placeholder",
+      "what": "Volume information, read by several programs. Still answered with the default_ask zeros: there is no \"reply\" here, because no value is known.",
+      "fields": [
+        {"at": 0, "what": "logged as \"Mode\"", "status": "established", "seen_by": "the vehicle handler", "evidence": "followed the position pattern in both boots"},
+        {"at": 0, "what": "guide volume", "status": "established", "seen_by": "the navigation application", "evidence": "followed the position pattern in both boots"},
+        {"at": 1, "what": "logged as \"nVolValue\"", "status": "established", "seen_by": "the vehicle handler", "evidence": "followed the position pattern in both boots"},
+        {"at": 25, "what": "volume, logged as \"CDid::GetVolume ... Value\"", "status": "established", "seen_by": "the Bluetooth application", "evidence": "followed the position pattern in both boots"},
+        {"at": 34, "what": "logged as \"Volume mode\"", "status": "established", "seen_by": "the OSD application", "evidence": "followed the position pattern in both boots"},
+        {"at": 48, "what": "logged as \"VolumValue\" by the rear-seat model", "status": "established", "seen_by": "the home application", "evidence": "mcu/probe_reply.py on 2026-11-17: 0211 probed alone, three rounds, and again with 30 other opcodes, four rounds"},
+        {"at": 52, "what": "logged as \"Volume\"", "status": "established", "seen_by": "the OSD application", "evidence": "followed the position pattern in both boots"},
+        {"at": 55, "what": "effect volume", "status": "established", "seen_by": "the navigation application", "evidence": "followed the position pattern in both boots"}
+      ],
+      "evidence": "Found on 2026-11-17 in a test unit: two boots with the reply set to a position pattern (byte i = i + 1, then byte i = 64 - i), and the consumers' own log lines read. The request has no payload; the consumers report a 64-byte reply (docs/NOTES.md, \"A reply layout read from the consumers' own log lines\"). In the owner's car the reply has 57 bytes, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "Established is which byte each consumer reads, not a value. What a real unit puts there and what \"mode\" means are unknown. Two consumers read byte 0 under different names (\"Mode\" and guide volume); why is not known. With zeros the navigation application logs a volume data error for both of its fields. That the consumers report 64 bytes says nothing about the length of a real reply: the patterns were 64 bytes long, like default_ask, and the daemon hands on what arrives. Bit fields cannot be found with a byte pattern."
+    },
+    "0217": {
+      "status": "placeholder",
+      "what": "What the amplifier supports. The settings application reads one byte per feature.",
+      "fields": [
+        {"at": 0, "what": "speed-dependent volume control supported", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 1, "what": "Clari-Fi supported", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 2, "what": "live dynamic supported", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 4, "what": "bass mode supported", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 7, "what": "beep volume supported", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 8, "what": "Bose DSC supported", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 9, "what": "Bose CenterPoint supported", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 10, "what": "volume step", "status": "inferred", "seen_by": "DLT application AST-, BT--, MZVR, PRJA", "evidence": "the probe named in this request's evidence"},
+        {"at": 11, "what": "a byte the settings application logs unnamed (\"byte ... data\")", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"},
+        {"at": 13, "what": "Meridian Horizon supported", "status": "inferred", "seen_by": "DLT application AST-, AVP-, DAB-", "evidence": "the probe named in this request's evidence"},
+        {"at": 14, "what": "Meridian Intelli supported", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 15 bytes, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "0230": {
+      "status": "placeholder",
+      "what": "An RDS option of the radio.",
+      "fields": [
+        {"at": 0, "what": "the radio application's \"RDSOptionInfo value\"", "status": "inferred", "seen_by": "DLT application DAB-", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 1 byte, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "0266": {
+      "status": "established",
+      "what": "The real-time clock. The firmware sets its system time from it.",
+      "computed": "Seven bytes from the host's clock in UTC, in the form a car's microcontroller sends: 00, year - 1900, month, day, hour, minute, second.",
+      "fields": [
+        {"at": 0, "what": "00 in the car. The time manager drops the byte before it reads the rest; what it means is not known", "status": "inferred", "seen_by": "TimeManager::askRTCTimeToMMUS", "evidence": "that it is dropped is read from the binary; the value is the owner's car (its log, docs/NOTES.md, \"From the car's logs\")"},
+        {"at": 1, "what": "year since 1900 (126 is 2026). The firmware also takes a two-digit year (tm_year = YY + 100) and then reads the month differently", "status": "established", "seen_by": "TimeManager::setSystemTime", "evidence": "the owner's car (its log, docs/NOTES.md, \"From the car's logs\"); sent in the VM on 2026-11-17 as [00 7e 0b 11 0a 1e 00]: the unit's clock then read 2026-11-17 10:30"},
+        {"at": 2, "what": "calendar month with a year since 1900. With a two-digit year the firmware computes tm_mon = MM - 2, so the month + 1 is what gives the right date there", "status": "established", "seen_by": "TimeManager::setSystemTime", "evidence": "the car's form checked in the VM on 2026-11-17 (see the year); the two-digit form verified earlier: MM = 11 gave October, an all-zero reply gave 1999-10-31 (docs/NOTES.md, \"Using it\")"},
+        {"at": 3, "size": 4, "what": "day, hour, minute, second, one byte each", "status": "inferred", "seen_by": "TimeManager::setSystemTime", "evidence": "read from the binary; day, hour and minute came out right in the check of 2026-11-17, none was changed alone"}
+      ],
+      "evidence": "The order of the bytes is read from the time manager (it takes the last six bytes of the reply). Both forms give the right date in the VM: [01, year % 100, month + 1, ...], which the emulator sent until 2026-11-17, and the car's [00, year - 1900, month, ...], which it sends now."
+    },
+    "0289": {
+      "status": "placeholder",
+      "what": "Asks the microcontroller for the current content of a CAN message. Answered with the default_ask zeros.",
+      "request": [
+        {"at": 0, "size": 2, "what": "CAN id, high byte first", "status": "inferred", "evidence": "as seen in the log: [id_hi id_lo 08 0...] (docs/NOTES.md, \"From a button to the car, and back\")"},
+        {"at": 2, "what": "08 in the requests seen", "status": "inferred", "evidence": "as seen in the log"}
+      ],
+      "evidence": "The layout of the reply is not known. It was the most frequent placeholder answer of a boot (docs/NOTES.md, \"What was run in a unit\"). The owner's car never answers this request (23000 requests in its log, no reply): the answer comes some other way, and the emulator's zeros are an answer the firmware never gets in a car. With a car's profile (--car) the emulator stays silent too."
+    },
+    "028c": {
+      "status": "placeholder",
+      "what": "Data for the navigation application.",
+      "fields": [
+        {"at": 0, "what": "the navigation application's ADAS support value", "status": "inferred", "seen_by": "DLT application ExSL", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 8 bytes, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "0297": {
+      "status": "placeholder",
+      "what": "A radio-off value of the radio.",
+      "fields": [
+        {"at": 0, "what": "the radio application's \"RadioOff value\"", "status": "inferred", "seen_by": "DLT application DAB-", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 1 byte, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "029a": {
+      "status": "inferred",
+      "what": "Car information: 6 bytes. The first two carry the car's states (ACC, ignition, lights, parking, doors, gear); the home, clock and OSD applications read five of them.",
+      "reply": "eb 54 00 0f 08 15",
+      "computed": "The reply (this one, or the one of rules.json or of a car's profile) with the three states of the power condition (8340) written into it: ACC to bit 80 of byte 0, IGN1 to bits 40 and 20 (ALT goes with IGN1), IGN3 to bit 40 of byte 1. The other bits are the reply's; an override on the control socket is sent as it is.",
+      "fields": [
+        {"at": 0, "mask": "80", "what": "ACC, set = on", "status": "established", "seen_by": "AppHomeScreen", "evidence": "single bits set in a test unit on 2026-11-17, one per boot, and the flags read from the home application's log line; in the car's log the bit follows the car status ACC (8390 type 00) in every sample"},
+        {"at": 0, "mask": "40", "what": "IGN1, set = on", "status": "established", "seen_by": "AppHomeScreen", "evidence": "as for ACC; in the car's log it follows the car status IGN1 (type 01)"},
+        {"at": 0, "mask": "20", "what": "ALT (the application's \"altStatus\"), set = on", "status": "established", "seen_by": "AppHomeScreen", "evidence": "as for ACC; in the car's log it follows the car status ALT (type 02)"},
+        {"at": 0, "mask": "10", "what": "ILL (the lights' illumination signal), set = on", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): the same bit in the periodic status (839a byte 3) follows the car status ILL (type 03) in all 15511 samples"},
+        {"at": 0, "mask": "08", "what": "parking (the application's \"parkingStatus\"), set = on", "status": "established", "seen_by": "AppHomeScreen", "evidence": "single bits set in a test unit on 2026-11-17; in the car it is set whenever the parking brake status (type 0b) is"},
+        {"at": 0, "mask": "04", "what": "set while the rear camera is on (car status CamPower, type 05)", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): 94 of 48297 periodic samples, all of them with CamPower on"},
+        {"at": 0, "mask": "02", "what": "set in every sample from the car; meaning unknown", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): all 151 replies and all 48297 periodic samples"},
+        {"at": 1, "mask": "40", "what": "IGN3, set = on", "status": "established", "seen_by": "AppHomeScreen", "evidence": "single bits set in a test unit on 2026-11-17; in the car's log it follows the car status IGN3 (type 14)"},
+        {"at": 1, "mask": "20", "what": "a door is open", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): follows the car status DoorOpen (type 11) in all 11433 samples"},
+        {"at": 1, "mask": "04", "what": "gear selector in P", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): follows the car status P-Position (type 0c) in all 15388 samples"},
+        {"at": 1, "mask": "02", "what": "reverse gear", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): follows the car status RearGear (type 0f) in all 8691 samples"}
+      ],
+      "evidence": "The reply is one the car's microcontroller sent while the car was switched on and parked (23 times in the log). Five of its flags were checked in the VM by changing them (docs/NOTES.md, \"Car information (029a): the five flags\"); the others are read from the car's log. Until 2026-11-17 the emulator sent 12 bytes of ff.",
+      "notes": "Not resolved: bit 01 of byte 0 and bit 10 of byte 1 change in the car but follow none of the named states alone (bit 10 goes with the parking brake and two unnamed status types). Bytes 2 to 5 were [00 0f 08 15], [00 00 08 15], [00 1f 08 15] and a few others in the car; what they carry is not known."
+    },
+    "029d": {
+      "status": "placeholder",
+      "what": "Clock settings. The launcher passes two bytes on to the applications as arguments.",
+      "fields": [
+        {"at": 0, "what": "clock type (the applications' \"receiveClockTypeChanged\")", "status": "inferred", "seen_by": "DLT application APPC, AST-, AVP-, AppM, BT--, ExSL, STAN", "evidence": "the probe named in this request's evidence"},
+        {"at": 1, "what": "the applications' argument -pp:", "status": "inferred", "seen_by": "DLT application AST-, BT--, WTD-", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 2 bytes, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "02a7": {
+      "status": "placeholder",
+      "what": "Camera picture settings.",
+      "fields": [
+        {"at": 1, "what": "camera brightness level", "status": "inferred", "seen_by": "DLT application APPC, AST-", "evidence": "the probe named in this request's evidence"},
+        {"at": 2, "what": "camera brightness level at night", "status": "inferred", "seen_by": "DLT application APPC, AST-", "evidence": "the probe named in this request's evidence"},
+        {"at": 4, "what": "camera contrast level", "status": "inferred", "seen_by": "DLT application APPC, AST-", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 8 bytes, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "02ab": {
+      "status": "placeholder",
+      "what": "eCall status.",
+      "fields": [
+        {"at": 0, "what": "eCall state (\"B.NV ECAll state\")", "status": "inferred", "seen_by": "DLT application AST-, AVP-, BT--, ExSL", "evidence": "the probe named in this request's evidence"},
+        {"at": 1, "what": "the second value of the same line (\"Micom\")", "status": "inferred", "seen_by": "DLT application AST-, AVP-, BT--, ExSL", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 2 bytes, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "02af": {
+      "status": "placeholder",
+      "what": "A setting of the tune knob.",
+      "fields": [
+        {"at": 0, "what": "\"swap tune knob\" state of the settings application", "status": "inferred", "seen_by": "DLT application AST-", "evidence": "the probe named in this request's evidence"}
+      ],
+      "evidence": "Asked by the firmware in every boot; the reply is unknown. mcu/probe_reply.py on 2026-11-17: 31 placeholder opcodes answered with patterns at once, four boots; the number the application logs followed this byte in all four. Not yet probed alone. In the owner's car the reply has 1 byte, not the placeholder's 64 (docs/NOTES.md, \"From the car's logs\"); tools/carlog.py profile takes the car's reply into a local profile.",
+      "notes": "No reply is given here: the emulator answers 64 zero bytes (default_ask). The reply's real length is not known; the bytes were found in a 64-byte pattern."
+    },
+    "0400": {
+      "status": "established",
+      "what": "A frame the unit wants on the CAN bus; the microcontroller is the unit's way to the bus. Not answered. See \"can\" for the ids that are understood.",
+      "request": [
+        {"at": 0, "size": 2, "what": "CAN id, high byte first", "status": "established", "evidence": "the worked example: CAN id 0x0C7 arrives as 00 c7 08 00 ff 00 e0 07 00 00 00, the bytes the application logs before sending"},
+        {"at": 2, "what": "number of data bytes", "status": "established", "evidence": "the same frame"},
+        {"at": 3, "size": 8, "what": "the data bytes", "status": "established", "evidence": "the same frame"}
+      ],
+      "evidence": "docs/NOTES.md, \"From a button to the car, and back\" and the worked example after it."
+    }
+  },
+
+  "events": {
+    "8340": {
+      "status": "established",
+      "what": "Power condition, one byte. The home application takes its ignition state from it. A real microcontroller sends it when a state changes and at once after each 014f; the emulator sends it after each 014f.",
+      "fields": [
+        {"at": 0, "mask": "20", "what": "IGN3, set = on. While it is off the home application drops the EV messages that arrive on CAN and refuses to open the EV screen", "status": "established", "seen_by": "AppHomeScreen", "evidence": "found by probing: tools/mcuctl.sh send 8340 20 (docs/NOTES.md, \"From a button to the car, and back\"); in the car's log the bit follows the car status IGN3 (8390 type 14) in every sample"},
+        {"at": 0, "mask": "01", "what": "ACC, set = on", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): follows the car status ACC (8390 type 00) in all 54 samples where that is known"},
+        {"at": 0, "mask": "02", "what": "IGN1, set = on", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): follows the car status IGN1 (type 01) in all 65 samples"},
+        {"at": 0, "mask": "1c", "what": "set in the car while it is switched on: 0c (the byte is 2f) or 14 (37), changing every minute or two while driving. Meaning unknown; the emulator's \"on\" is 2f", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): 2f 44 times, 37 31 times, alternating during the drives"},
+        {"at": 0, "mask": "40", "what": "set alone (40) right after a boot the car started by itself, and with IGN3 (60); meaning unknown", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): 6 samples"}
+      ],
+      "evidence": "The IGN3 bit: sent by hand in the VM and the application's reaction read from its log and on its screen. The length and the other bits: the car's log, 204 events. Until 2026-11-17 the emulator's and the tools' payload had two bytes ([20 00]); the firmware reads the first.",
+      "notes": "Switching off in the car goes 2f, 21 (IGN1 off), 01 (IGN3 off), 00 within half a second."
+    },
+    "8370": {
+      "status": "established",
+      "what": "A key of the faceplate. See \"keys\" for the codes.",
+      "fields": [
+        {"at": 0, "what": "the key's code", "status": "established", "seen_by": "ApplicationManager (HWKeyInterface)", "evidence": "the keys whose effect was seen in the VM (see keys)"},
+        {"at": 1, "what": "1 = press, 2 = release", "status": "established", "seen_by": "ApplicationManager (HWKeyInterface)", "evidence": "press and release sent this way open the home menu, the settings, the radio"},
+        {"at": 1, "what": "3 = long press", "status": "inferred", "seen_by": "ApplicationManager (HWKeyInterface)", "evidence": "read from the binary; a check in the VM is not recorded"},
+        {"at": 2, "what": "origin; tools/hwkey.sh sends the same number as in byte 1", "status": "inferred", "seen_by": "ApplicationManager (HWKeyInterface)", "evidence": "read from the binary"}
+      ],
+      "evidence": "docs/NOTES.md, the key table at the end of \"Applications, menus and the car\": HOME, SETUP, RADIO, MAP and NAV were sent and did what the keys do. ApplicationManager logs every key."
+    },
+    "8371": {
+      "status": "inferred",
+      "what": "A key of the console controller, which this car's faceplate does not have. Payload [code, status, 0] with status 1 = press, 2 = release.",
+      "evidence": "Read from the binary. BACK sent this way is received: the log shows the console controller's slot with key type 401 (docs/NOTES.md, the key table). An effect on the screen was not seen."
+    },
+    "8372": {
+      "status": "inferred",
+      "what": "A key of the rear remote control. No key table.",
+      "evidence": "The signal name from the scan of all event opcodes (events.json); docs/NOTES.md: not tried."
+    },
+    "8373": {
+      "status": "inferred",
+      "what": "A key of the steering wheel. No key table.",
+      "evidence": "The signal name from the scan of all event opcodes (events.json); docs/NOTES.md: not tried."
+    },
+    "8390": {
+      "status": "inferred",
+      "what": "Car status [type, value]: one state of the car, sent when it changes and, in a car, for the current states when the unit starts. ApplicationManager passes type 14 (IGN3) on as the IGN3 status. The emulator sends ACC, IGN1, ALT and IGN3 with the first 014f of a boot and each of them again when an 8340 sent by hand changes it; it does not repeat them (until 2026-11-17 rules.json sent [14 01] every 5 s, which a car does not do).",
+      "fields": [
+        {"at": 0, "what": "type: 00 ACC, 01 IGN1, 02 ALT, 03 ILL, 05 CamPower, 07 AutoLight, 0b ParkingBrake, 0c P-Position, 0f RearGear, 11 DoorOpen, 14 IGN3. Also seen, without a name: 04, 0d, 0e, 18, 20", "status": "inferred", "seen_by": "AppLauncher (its log names the type: eMicom_CarIF_Mode_...), ApplicationManager (send_ign3_status)", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): each name of the launcher's log line matched with the event that came just before it"},
+        {"at": 1, "what": "value: 1 = on / set, 0 = off", "status": "inferred", "seen_by": "AppLauncher, ApplicationManager", "evidence": "the same lines"}
+      ],
+      "evidence": "The note next to the periodic event in rules.json for IGN3; the other types and that the event comes on a change only are read from the car's log (185 events)."
+    },
+    "8393": {
+      "status": "inferred",
+      "what": "Speed, three bytes, every 0.5 s while the unit runs in the car. The emulator sends [00 00 00], standing still, at the same rate (rules.json).",
+      "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): 48297 events, [00 00 00] while standing."
+    },
+    "839a": {
+      "status": "inferred",
+      "what": "Periodic status, 16 bytes, every 0.5 s while the unit runs in the car. The emulator sends one the owner's car sent while switched on and parked, at the same rate (rules.json), with bytes 3 and 4 written from its power condition; tools/carlog.py play sends a recording's.",
+      "fields": [
+        {"at": 3, "size": 2, "what": "the car's states, bit for bit as bytes 0 and 1 of the reply to 029a", "status": "inferred", "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): the bits follow the same car status events in 48297 samples"}
+      ],
+      "evidence": "the owner's car (its log of 2026-10-26 to 29, read with mcu/import_dlt.py; docs/NOTES.md, \"From the car's logs\"): 48297 events, 4527 different payloads.",
+      "notes": "What the other 14 bytes carry is not known."
+    },
+    "83f6": {
+      "status": "established",
+      "what": "A line for the microcontroller's watchdog log: the daemon writes it to /log_data/micommanager_userspace/watchdog_log. It is not in events.json, the table of the daemon's D-Bus signals.",
+      "evidence": "docs/NOTES.md, \"micom UART protocol (verified against the running daemon)\". The status rests on that title: how this event was checked is not described there.",
+      "notes": "The layout of the payload is not recorded. The test unit of 2026-11-17 had no watchdog log (docs/NOTES.md, \"What was run in a unit\"); nothing is recorded as having sent the event there."
+    },
+    "8401": {
+      "status": "inferred",
+      "what": "A CAN frame passed on by the microcontroller, [id_hi id_lo dlc data] like 0400. It reaches the vehicle manager, not the home application: what the car sends gets to the applications through can0.",
+      "evidence": "docs/NOTES.md, \"From a button to the car, and back\"; how it was checked is not recorded."
+    }
+  },
+
+  "keys": {
+    "_how": "Faceplate keys are event 8370 with the payload [code, status, origin]: press = <code> 01 01, release = <code> 02 02, long press = <code> 03 03. tools/hwkey.sh sends press, waits 0.2 s, sends release; for a long press it sends press, waits 0.9 s, sends long press, waits 0.2 s, sends release. BACK and MENU do not exist on the faceplate: they are sent as keys of the console controller, event 8371 with the payload [code, status, 0], press = <code> 01 00, release = <code> 02 00. The codes are the table that ApplicationManager's HWKeyInterface builds for a navigation unit (application argument -sv odd), read from the binary. A key is established when it was sent in the VM and did what the key does (docs/NOTES.md, the key table at the end of \"Applications, menus and the car\"), inferred otherwise.",
+    "radio":     {"event": "8370", "code": "11", "status": "established", "evidence": "opens the radio"},
+    "media":     {"event": "8370", "code": "12", "status": "inferred", "evidence": "read from the binary; a check in the VM is not recorded"},
+    "seek":      {"event": "8370", "code": "13", "status": "inferred", "evidence": "read from the binary; a check in the VM is not recorded"},
+    "track":     {"event": "8370", "code": "14", "status": "inferred", "evidence": "read from the binary; a check in the VM is not recorded"},
+    "map":       {"event": "8370", "code": "15", "status": "established", "evidence": "shows the map"},
+    "nav":       {"event": "8370", "code": "16", "status": "established", "evidence": "shows the navigation menu"},
+    "custom":    {"event": "8370", "code": "17", "status": "inferred", "aliases": ["star"], "evidence": "read from the binary; a check in the VM is not recorded"},
+    "setup":     {"event": "8370", "code": "18", "status": "established", "evidence": "opens the settings"},
+    "home":      {"event": "8370", "code": "19", "status": "established", "evidence": "opens the home menu"},
+    "tune-up":   {"event": "8370", "code": "1a", "status": "inferred", "evidence": "read from the binary; not tried"},
+    "tune-down": {"event": "8370", "code": "1b", "status": "inferred", "evidence": "read from the binary; not tried"},
+    "tune-push": {"event": "8370", "code": "1c", "status": "inferred", "evidence": "read from the binary; not tried"},
+    "back":      {"event": "8371", "code": "11", "status": "inferred", "evidence": "it is received (the log shows the console controller's slot with key type 401), but had no visible effect on the first page of the settings: that it acts as BACK is not shown"},
+    "menu":      {"event": "8371", "code": "31", "status": "inferred", "evidence": "read from the binary; a check in the VM is not recorded"}
+  },
+
+  "can": {
+    "_also_seen": "Frames the unit sends (0400) without it being known what they carry: 0x11F every 2 s and 0x197 during a boot. The ids the unit sends periodically depend on the vehicle network generation (0x1E1, 0x03E ... with CAN type 0; 0x4A3, 0x4F0 ... with type 2). docs/NOTES.md.",
+    "0c7": {
+      "direction": "from the unit",
+      "status": "established",
+      "what": "Battery conditioning request, two senders. (1) The EV settings: sent when the battery conditioning mode is saved, with CAN type 2 or 3 only; the application then waits 2 s for 25d and gives the action up without it. (2) The navigation: the start of battery preconditioning for a route whose destination is a charging station, sent once together with the first 4ed.",
+      "fields": [
+        {"at": 3, "size": 2, "what": "data bytes 3-4 (counted from 0): e0 07 from the settings; 40 03 from the navigation, the value an outside project sends to start preconditioning (their DBC: Toggle_Battery_Preconditioning, 64 and 3 = On; 00 00 cancels)", "status": "established", "evidence": "both seen in the VM (CAN type 2, the owner's car profile) on 2026-11-18; the outside project's values from github.com/tylerharvey/Ioniq5_CAN (preconditioning_messages/) and github.com/dragz/egmpdbc"}
+      ],
+      "evidence": "Seen on the wire as 0400 [00 c7 08 00 ff 00 e0 07 00 00 00] after the setting was saved (docs/NOTES.md, \"Worked example: battery conditioning mode\"), and as 0400 [00 c7 08 ff 00 00 40 03 00 00 00] from the navigation with a route to a fast charger (docs/NOTES.md, \"Preconditioning from the navigation\").",
+      "notes": "In this firmware build the settings frame is the same for on and off: its builder only encodes selector 6 (into data byte 4, value << 3 | 7), and the conditioning setting is selector 5, which leaves the template as it is. Read from the code, and identical frames were observed. So this pair cannot serve as a closed loop (docs/PLAN.md, phase 3). The outside project's logs of a head unit (another firmware) switching the mode show e8 07 for off and f0 07 for on in bytes 3-4, and the car's 25d following. Each frame from the unit has one byte ff where the outside project's frames have 00 (byte 1 from the settings, byte 0 from the navigation); whether the microcontroller passes it on as it is, is not known."
+    },
+    "133": {
+      "direction": "to the unit",
+      "status": "inferred",
+      "what": "Climate control state (the firmware's log names its signals DATC_...).",
+      "fields": [
+        {"at": 0, "mask": "c0", "name": "datc_co2_status", "what": "a two-bit on/off status the settings application logs as a DATC CO2 status", "status": "established", "seen_by": "the settings application", "evidence": "the scan named in this message's evidence"},
+        {"at": 0, "mask": "03", "name": "datc_diag_mode", "what": "\"DATC_DiagMode\", two bits", "status": "established", "seen_by": "the vehicle handler", "evidence": "the scan named in this message's evidence"},
+        {"at": 1, "mask": "ff", "name": "datc_self_diag_disp", "what": "\"DATC_SelfDiagDisp\", eight bits", "status": "established", "seen_by": "the vehicle handler", "evidence": "the scan named in this message's evidence"},
+        {"at": 4, "mask": "30", "name": "datc_rear_lock", "what": "rear lock status, two bits", "status": "established", "seen_by": "the settings application", "evidence": "the scan named in this message's evidence"},
+        {"at": 7, "mask": "ff", "name": "datc_variant", "what": "\"DATC_Variant\", eight bits; bit 0 is logged as \"front ATC available\"", "status": "established", "seen_by": "the vehicle handler and the settings application", "evidence": "the scan named in this message's evidence"}
+      ],
+      "evidence": "tools/canscan.py bits on 2026-11-17 in a test unit (CAN type 0), two passes over the 64 bits: the number the application logs changed with exactly these bits, by the place value given.",
+      "notes": "Established is which bits the applications read and what they call them; the message as a whole is inferred: its other bits, its period and the values a car sends are not known. While the ignition is reported off (event 8340) the home application drops the message."
+    },
+    "138": {
+      "direction": "to the unit",
+      "status": "inferred",
+      "what": "A climate control message of which one signal was seen to be read.",
+      "fields": [
+        {"at": 2, "mask": "0f", "name": "datc_haptic_intensity", "what": "a four-bit status the settings application logs as haptic intensity", "status": "established", "seen_by": "the settings application", "evidence": "the scan named in this message's evidence"}
+      ],
+      "evidence": "tools/canscan.py bits on 2026-11-17 in a test unit (CAN type 0), two passes over the 64 bits: the number the application logs changed with exactly these bits, by the place value given.",
+      "notes": "Established is which bits the applications read and what they call them; the message as a whole is inferred: its other bits, its period and the values a car sends are not known. While the ignition is reported off (event 8340) the home application drops the message."
+    },
+    "25d": {
+      "direction": "to the unit",
+      "status": "established",
+      "what": "The car's answer to 0c7: the state of the battery conditioning mode.",
+      "fields": [
+        {"at": 5, "mask": "c0", "what": "battery conditioning mode (signal_EV_BatteryConditioning): 2 = on, 1 = off", "status": "established", "seen_by": "AppHomeScreen (AppPHEVModel.batteryConditionMode)", "evidence": "position from the bit table in the disassembly, then confirmed: tools/can.sh send 25d 0000000000800000 turns the mode on in the application, ...400000 turns it off"}
+      ],
+      "evidence": "Sent on can0 in the VM; arriving within the 2 s it completes the action started with 0c7 with result OK (docs/NOTES.md, \"Worked example: battery conditioning mode\").",
+      "notes": "Dropped by the home application while the ignition is off (event 8340); its log line then names message 605, which is 0x25D in decimal. The navigation reads it too (ReceiveEvBatteryConditioningForGen3High) and checks a route for preconditioning only while the mode is on: without 25d it logs \"nBattCondition is 0\" and sends nothing (docs/NOTES.md, \"Preconditioning from the navigation\"). The owner's car sends it every 100 ms with byte 5 = 80 (on) in all its logs."
+    },
+    "4ed": {
+      "direction": "from the unit",
+      "status": "inferred",
+      "what": "The navigation's preconditioning route message: sent every 5 s while a route to a charging station is active and the conditioning mode is on.",
+      "fields": [
+        {"at": 5, "size": 2, "what": "distance to the charging station (the outside project's DBC: Distance_To_Charger_1 and _2); 01 18 was sent for 1 km and 3 minutes left; the encoding is not known", "status": "inferred", "evidence": "one route in the VM on 2026-11-18"},
+        {"at": 7, "what": "00 while a route to a charger is active; the outside project's idle value is 1f (their DBC: Precond)", "status": "inferred", "evidence": "one route in the VM on 2026-11-18; github.com/tylerharvey/Ioniq5_CAN"}
+      ],
+      "evidence": "Seen as 0400 [04 ed 08 ff 00 00 00 00 01 18 00] in the VM (CAN type 2, the owner's car profile, 25d sent with the mode on) on 2026-11-18, after the navigation logged CheckBattConditioning Route::IsExist=1 ChargingLevel=4 and SendBattcondRouteMessage (docs/NOTES.md, \"Preconditioning from the navigation\").",
+      "notes": "The outside project (github.com/tylerharvey/Ioniq5_CAN) starts preconditioning by sending this message (00 00 00 00 00 09 90 00, about three times a second) together with 0c7 [.. 40 03 ..]: the frames a head unit sends when routing to a charger. Byte 0 is ff from the unit and 00 in their frames."
+    },
+    "036": {
+      "direction": "to the unit",
+      "status": "inferred",
+      "what": "VCU state for CAN type 2. Byte 3 = 1 is \"VCU ready\" (the home application's setVcuReady); with it the home application shows the battery percentage on the EV screen and the home tile, without it '---'.",
+      "fields": [
+        {"at": 3, "mask": "01", "name": "vcu_ready", "what": "1 = VCU ready (the car sent byte 3 as 01 and 11: the other bit is not known)", "status": "established", "seen_by": "the home application (setVcuReady, which sets the range and battery display flags)", "evidence": "checked in a test unit with CAN type 2 on 2026-11-18: a frame sent with tools/can.sh and the reaction read from the application's log and on the EV screen; the car's log has the same frame before \"VCU ready\""}
+      ],
+      "evidence": "the owner's car (its log) and a test unit, 2026-11-18."
+    },
+    "25c": {
+      "direction": "to the unit",
+      "status": "inferred",
+      "what": "Battery energy and more (CAN type 2). Bytes 4 and 5, little-endian, times 2 are the energy left in the battery in Wh (the navigation logs \"Battery Reamin SOC (EV, Wh)\"). The home application ignores the message while \"VCMS ready\" is set.",
+      "fields": [
+        {"at": 4, "size": 2, "what": "battery energy left / 2 Wh, little-endian (e2 55 is 43972 Wh)", "status": "established", "seen_by": "the navigation", "evidence": "checked in a test unit with CAN type 2 on 2026-11-18: a frame sent with tools/can.sh and the value read from the application's log; and the owner's car (its log: the value the application logs and the frame it logged just before, in every sample)"}
+      ],
+      "evidence": "the owner's car (its log: the value the application logs and the frame it logged just before, in every sample).",
+      "notes": "tools/car.py cannot set a little-endian field; tools/can.sh sends the frame."
+    },
+    "2b7": {
+      "direction": "to the unit",
+      "status": "inferred",
+      "what": "Range (distance to empty) for CAN type 2.",
+      "fields": [
+        {"at": 0, "name": "range_km", "what": "range in km (the low byte; the car sent values up to 254, what carries more is not known)", "status": "established", "seen_by": "the home application (setDTE) and the navigation (dteDistance)", "evidence": "checked in a test unit with CAN type 2 on 2026-11-18: a frame sent with tools/can.sh and the value read from the application's log; and the owner's car (its log: the value the application logs and the frame it logged just before, in every sample)"},
+        {"at": 2, "what": "about twice byte 7 of 2fc in the car; not read by anything seen", "status": "inferred", "evidence": "the owner's car (its log: the value the application logs and the frame it logged just before, in every sample)"}
+      ],
+      "evidence": "the owner's car (its log: the value the application logs and the frame it logged just before, in every sample).",
+      "notes": "The navigation turns the range display on (the home application's setIsActiveDTE) only when the range changes and it also has a battery level (2fc)."
+    },
+    "2fc": {
+      "direction": "to the unit",
+      "status": "inferred",
+      "what": "Battery level for CAN type 2.",
+      "fields": [
+        {"at": 7, "name": "battery_level_x2", "what": "battery level in half percent (98 is 76 %)", "status": "established", "seen_by": "the home application (\"Battery level\") and the navigation (dteBattery)", "evidence": "checked in a test unit with CAN type 2 on 2026-11-18: a frame sent with tools/can.sh and the value read from the application's log; and the owner's car (its log: the value the application logs and the frame it logged just before, in every sample)"}
+      ],
+      "evidence": "the owner's car (its log: the value the application logs and the frame it logged just before, in every sample).",
+      "notes": "With this and a changing range (2b7) the range display turns on; the battery percentage on the EV screen stayed '---' all the same, so it is fed from somewhere else."
+    },
+    "410": {
+      "direction": "to the unit",
+      "status": "inferred",
+      "what": "From the instrument cluster (the home application names the handler ICU_BS2SoC), CAN type 2.",
+      "fields": [
+        {"at": 2, "name": "cluster_soc", "what": "state of charge in percent", "status": "established", "seen_by": "the home application (slotICU_BS2SoC, which sets 'battery above 60 %')", "evidence": "checked in a test unit with CAN type 2 on 2026-11-18: a frame sent with tools/can.sh and the value read from the application's log; and the owner's car (its log: the value the application logs and the frame it logged just before, in every sample)"}
+      ],
+      "evidence": "the owner's car (its log: the value the application logs and the frame it logged just before, in every sample)."
+    },
+    "55b": {
+      "direction": "to the unit",
+      "status": "inferred",
+      "what": "Charging state from the vehicle charging management (the firmware's log names its signals CF_VCMS_...).",
+      "fields": [
+        {"at": 0, "mask": "40", "name": "vcms_ready", "what": "\"VCMS ready\": the home application turns it on and stores it", "status": "established", "seen_by": "the home application", "evidence": "the scan named in this message's evidence"},
+        {"at": 0, "mask": "38", "name": "inlet_auto_lock_mode", "what": "charging inlet auto-lock mode, three bits", "status": "established", "seen_by": "the settings application", "evidence": "the scan named in this message's evidence"},
+        {"at": 2, "size": 2, "mask": "0ff0", "name": "charge_inlet_type", "what": "charging inlet type, eight bits, the most significant first (byte 2 low nibble, byte 3 high nibble)", "status": "established", "seen_by": "the settings application", "evidence": "the scan named in this message's evidence"}
+      ],
+      "evidence": "tools/canscan.py bits on 2026-11-17 in a test unit (CAN type 0), two passes over the 64 bits: the number the application logs changed with exactly these bits, by the place value given.",
+      "notes": "Established is which bits the applications read and what they call them; the message as a whole is inferred: its other bits, its period and the values a car sends are not known. While the ignition is reported off (event 8340) the home application drops the message."
+    }
+  }
+}

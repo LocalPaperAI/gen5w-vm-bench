@@ -1,0 +1,61 @@
+{
+  "_comment": "Behaviour of the microcontroller emulator: placeholders, periodic events and local reply overrides. Keys are request opcodes (hex); names in opcodes.json. Entries prefixed with _ are notes. What is known about the protocol - the established and inferred replies, events, keys, CAN ids - is in protocol.json; default_ask and set_with_reply here are explicit placeholders.",
+  "default_ask": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+  "replies": {
+    "_": "Local overrides: a payload entered here is sent instead of the one in protocol.json, which holds the replies that are known, with what is established about them."
+  },
+  "store": {
+    "_": "Pairs '<Set opcode>': '<Ask opcode>': the Set's payload is kept in the microcontroller's memory and answers the Ask from then on. Empty as shipped - a pair belongs here once it is established that the Ask's reply has the Set's layout. Candidates and what is known about them: docs/NOTES.md, 'Set and Ask pairs'."
+  },
+  "periodic": [
+    {
+      "_": "NotifyETCPeriodicAVNStatusEvent: 16 bytes, every 0.5 s as in a car. The payload is one the owner's car sent while switched on and parked; bytes 3 and 4 are the car's states and follow the power condition (the emulator writes them), the meaning of the other bytes is not known (protocol.json, 839a).",
+      "op": "839a",
+      "data": "01 0b b4 fa 54 15 04 00 00 01 00 01 00 05 02 00",
+      "every": 0.5,
+      "after": 15.0
+    },
+    {
+      "_": "NotifySpeedValueEvent: three bytes, every 0.5 s as in a car; 00 00 00 is standing still (protocol.json, 8393).",
+      "op": "8393",
+      "data": "00 00 00",
+      "every": 0.5,
+      "after": 15.0
+    }
+  ],
+  "_default_ask": "PLACEHOLDER for Ask opcodes without an established layout: an immediate all-zero payload. Without any reply the daemon stalls the caller ~3 s and then hands it the 210-byte D-Bus timeout text as if it were data (e.g. AppStandbyClock mmusAskFactoryModeInfo: 'carif.size: 210, carif.at(0): 68'), which is what blew the launcher's 10 s registration deadline.",
+  "_set_with_reply": "PLACEHOLDER: Set\u2026 methods whose D-Bus signature returns data (from the daemon's interface XML). The daemon waits for opcode|0x8000 on these too (e.g. AppSetup's SetSysUpmReset while leaving factory mode). Until the real reply layout is known the emulator echoes the request payload.",
+  "set_with_reply": [
+    "0101",
+    "0103",
+    "0105",
+    "0116",
+    "0119",
+    "011a",
+    "016a",
+    "016e",
+    "018c",
+    "01a5",
+    "01a6",
+    "01af",
+    "0601",
+    "0602",
+    "0603",
+    "0604",
+    "0605",
+    "0606",
+    "0608",
+    "0620",
+    "0624",
+    "0631",
+    "0632",
+    "0641",
+    "0660",
+    "0661",
+    "0662",
+    "0663",
+    "0671",
+    "0675",
+    "0676"
+  ]
+}

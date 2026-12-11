@@ -1,6 +1,6 @@
 # Architecture & Internals
 
-This document explains how `gen5w-vm-bench` connects a macOS/Linux workstation and AI coding agents to a headless Linux x86-64 KVM host running the underlying Gen5W_L VM created by **[CloudPapi](https://github.com/CloudPapi)**.
+`gen5w-vm-bench` integrates **[CloudPapi](https://github.com/CloudPapi)**'s underlying Gen5W_L QEMU/KVM VM directly with a headless host controller, 18-tool MCP server, and native SDL3 Metal VNC viewer.
 
 ---
 
@@ -72,7 +72,7 @@ Interactive human viewing and AI agent automation have opposite latency/bandwidt
 | Path | Consumer | Protocol | Typical Speed | Best For |
 |---|---|---|---|---|
 | **QEMU VNC (`127.0.0.1:5900`)** | `client/vm_display_sdl.c` (human) | RFB 3.8 (`Zlib` + `CopyRect` + `Raw`) over SSH tunnel (`Compression=no`, AES-GCM) | **30–60 FPS** incremental rects | Smooth manual navigation, dragging Home pages, visual polish, pressing HW keys & `SHOT` |
-| **QMP `screendump` → `/dev/shm`** | `host/mcp_helper.py` (AI agents) | Persistent Unix-socket QMP JSON → PPM in RAM `/dev/shm/gen5w_mcp/` → Pillow JPEG/PNG + optional grid/crop → base64 over SSH ControlMaster | **~160 ms** round-trip | Inline MCP screenshots, automated UI regressions, coordinate discovery (`grid=true`), widget zoom (`crop`) |
+| **QMP `screendump` → `/dev/shm`** | `tools/mcp_helper.py` (AI agents) | Persistent Unix-socket QMP JSON → PPM in RAM `/dev/shm/gen5w_mcp/` → Pillow JPEG/PNG + optional grid/crop → base64 over SSH ControlMaster | **~160 ms** round-trip | Inline MCP screenshots, automated UI regressions, coordinate discovery (`grid=true`), widget zoom (`crop`) |
 
 ### Why SSH `Compression=no` for VNC?
 QEMU's VNC server already compresses framebuffer rectangles with RFB `Zlib` encoding. Turning off SSH compression avoids double-compressing pixel data and cuts frame latency noticeably on both LAN and Tailscale links.
@@ -89,7 +89,7 @@ By default in upstream `ioniq5-gen5w_l-vm`, QEMU runs under `sudo` (required for
 2. **Root-owned configuration:** `VM_USER` and `VM_ROOT` are loaded from `/etc/gen5w-vm-ctl.conf` (`root:root 0644`), preventing environment-variable injection.
 3. **Strict CLI validation:** every option (`--unece`, `--profile`, `--mods`, `--vnc`) is regex-validated before invoking `start.sh`.
 4. **Scoped socket handoff (`fix_perms`):** right after QEMU creates `run/qmp.sock`, `run/sh.sock`, `run/mcu-ctl.sock`, `run/canbus.sock`, and `run/dev.img`, `gen5w-vm-ctl` `chown`s them to `$VM_USER:$VM_USER` with mode `0660`.
-5. **Rootless tool execution (`patches/upstream-bench.patch`):** `tools/{guest,push,pull,mcuctl,checkpoint}.sh` check `[ -r "$sock" ] && [ -w "$sock" ]` and skip `sudo` automatically whenever the calling user owns the socket/disk.
+5. **Rootless tool execution:** `tools/{guest,push,pull,mcuctl,checkpoint}.sh` check `[ -r "$sock" ] && [ -w "$sock" ]` and skip `sudo` automatically whenever the calling user owns the socket/disk.
 
 ---
 
@@ -119,7 +119,7 @@ By default in upstream `ioniq5-gen5w_l-vm`, QEMU runs under `sudo` (required for
 
 ## 6. Offline Rootfs & ELF Analysis
 
-When `ioniq5-gen5w_l-vm` extracts your firmware, it leaves a read-only mirror at `build/rootfs-ro/` (plus optional `firmware/new_gui/`). The four `rootfs_*` MCP tools operate directly on those host directories via `host/mcp_helper.py`:
+When `make` / `build_emmc.sh` extracts your firmware, you can unpack a read-only mirror at `build/rootfs-ro/` (plus optional `firmware/new_gui/`). The four `rootfs_*` MCP tools operate directly on those host directories via `tools/mcp_helper.py`:
 
 - **Work even when QEMU is stopped** (zero boot wait for static reverse-engineering).
 - **`rootfs_read`** cross-references `/etc/smack-relabel-ro.sh` inside `rootfs-ro` to show the exact Smack label assigned to any firmware file on a real car.

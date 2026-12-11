@@ -3,7 +3,7 @@
 This guide walks through the **entire** server-side workflow from a bare x86-64 Linux machine to a running, agent-ready Hyundai / Kia Gen5W_L head-unit VM:
 
 1. [Hardware, BIOS VT-x/AMD-V & Host Packages](#1-hardware-bios-vt-xamd-v--host-packages)
-2. [Installing `gen5w-vm-bench` Alongside the Underlying VM](#2-installing-gen5w-vm-bench-alongside-the-underlying-vm)
+2. [Cloning `gen5w-vm-bench` & Installing the Host Controller](#2-cloning-gen5w-vm-bench--installing-the-host-controller)
 3. [Extracting & Staging Your Firmware (`rootfs.tar.gz`, `new_gui/`, Car Profile)](#3-extracting--staging-your-firmware-rootfstargz-new_gui-car-profile)
 4. [Building the VM Images (`make`: Kernel, Mesa, 17-Partition eMMC, `/navi`)](#4-building-the-vm-images-make-kernel-mesa-17-partition-emmc-navi)
 5. [Unpacking `build/rootfs-ro/` for Offline MCP Static Analysis](#5-unpacking-buildrootfs-ro-for-offline-mcp-static-analysis)
@@ -60,30 +60,25 @@ What each group of tools is used for:
 - `docker.io`: builds the patched Linux kernel (`bzImage`) and Mesa 20.3 `llvmpipe` + 2× MSAA software GL stack (`vmkit.img`) reproducibly in containers.
 - `qemu-system-x86`, `qemu-utils`: runs the x86-64 Gen5W_L guest and manages QCOW2 overlays & checkpoints.
 - `gdisk` (`sgdisk`), `e2fsprogs` (`mkfs.ext4`), `dmsetup`, `cpio`: builds the 17-partition GPT `emmc.img` and copy-on-write `/navi` snapshots.
-- `python3-pil`: powers fast JPEG/PNG conversion, coordinate grid overlays, and crops in `host/mcp_helper.py` and `tools/shot.py`.
+- `python3-pil`: powers fast JPEG/PNG conversion, coordinate grid overlays, and crops in `tools/mcp_helper.py` and `tools/shot.py`.
 - `binutils` (`readelf`, `nm`, `strings`) + `file`: powers `rootfs_binary_info` offline ELF analysis.
 
 ---
 
-## 2. Installing `gen5w-vm-bench` Alongside the Underlying VM
+## 2. Cloning `gen5w-vm-bench` & Installing the Host Controller
 
-With your checkout of **[CloudPapi](https://github.com/CloudPapi)**'s underlying Gen5W_L VM placed at `~/ioniq5-gen5w_l-vm`, clone `gen5w-vm-bench` on the Linux KVM host and apply the bench host layer **before** running `make` (so `scripts/build_navi.sh` already has our lightweight `firmware/new_gui/` builder):
+`gen5w-vm-bench` bundles **[CloudPapi](https://github.com/CloudPapi)**'s complete Gen5W_L QEMU/KVM VM stack together with the headless remote host layer, loopback VNC support, rootless socket scripts, `firmware/new_gui/` builder, and `tools/mcp_helper.py` in a single checkout — no patching required:
 
 ```bash
 git clone https://github.com/LocalPaperAI/gen5w-vm-bench.git ~/gen5w-vm-bench
-
 cd ~/gen5w-vm-bench
-./host/install-host.sh ~/ioniq5-gen5w_l-vm
+./host/install-host.sh
 ```
 
 What `host/install-host.sh` installs:
-1. Applies [patches/upstream-bench.patch](../patches/upstream-bench.patch) to `~/ioniq5-gen5w_l-vm`:
-   - Adds `VNC=127.0.0.1:0` loopback VNC support to `scripts/run_vm.sh`.
-   - Adds `firmware/new_gui/` theme-only `/navi` image building to `scripts/build_navi.sh`.
-   - Updates `tools/{guest,push,pull,mcuctl,checkpoint}.sh` to skip `sudo` automatically when the invoking user has `rw` access to `run/*.sock` and `run/dev.img`.
-2. Installs `host/mcp_helper.py` → `~/ioniq5-gen5w_l-vm/tools/mcp_helper.py`.
-3. Installs `host/gen5w-vm-ctl.sh` → `/usr/local/sbin/gen5w-vm-ctl` (`root:root 0755`) and writes root-owned `/etc/gen5w-vm-ctl.conf` (`0644`).
-4. Validates with `visudo -cf` and installs least-privilege `/etc/sudoers.d/gen5w-vm-ctl` (`0440`):
+1. Checks `/dev/kvm` and `python3-pil` availability.
+2. Installs `host/gen5w-vm-ctl.sh` → `/usr/local/sbin/gen5w-vm-ctl` (`root:root 0755`) and writes root-owned `/etc/gen5w-vm-ctl.conf` (`0644`) locking `VM_USER` and `VM_ROOT`.
+3. Validates with `visudo -cf` and installs least-privilege `/etc/sudoers.d/gen5w-vm-ctl` (`0440`):
    ```sudoers
    <VM_USER> ALL=(root) NOPASSWD: /usr/local/sbin/gen5w-vm-ctl
    ```
@@ -95,7 +90,7 @@ What `host/install-host.sh` installs:
 > [!NOTE]
 > Neither `ioniq5-gen5w_l-vm` nor `gen5w-vm-bench` distributes OEM firmware. You must extract these files from your own head unit or your own vehicle's update package.
 
-Place (or symlink) your extracted firmware inputs inside `~/ioniq5-gen5w_l-vm/firmware/`:
+Place (or symlink) your extracted firmware inputs inside `~/gen5w-vm-bench/firmware/`:
 
 | Path | Required | Contents |
 |---|:---:|---|
@@ -115,14 +110,14 @@ tar --numeric-owner --one-file-system -czf - -C / . \
 
 # Or directly from your Linux KVM host over SSH:
 ssh root@<head-unit-ip> 'tar --numeric-owner --one-file-system -czf - -C / .' \
-  > ~/ioniq5-gen5w_l-vm/firmware/rootfs.tar.gz
+  > ~/gen5w-vm-bench/firmware/rootfs.tar.gz
 ```
 
 And pull the lightweight `new_gui/` UI asset tree from `/navi`:
 
 ```bash
 scp -r root@<head-unit-ip>:/navi/system/system/new_gui \
-  ~/ioniq5-gen5w_l-vm/firmware/new_gui
+  ~/gen5w-vm-bench/firmware/new_gui
 ```
 
 #### Method B — Packing from an extracted rootfs partition image (`rootfs.img` / `.ext4`)
@@ -136,9 +131,9 @@ sudo mount -o ro,loop /path/to/rootfs.img /mnt/gen5w-rootfs
 ls -l /mnt/gen5w-rootfs/lib/systemd/esinit
 
 # Pack with relative paths (.) and numeric owners preserved:
-sudo tar --numeric-owner -czpf ~/ioniq5-gen5w_l-vm/firmware/rootfs.tar.gz -C /mnt/gen5w-rootfs .
+sudo tar --numeric-owner -czpf ~/gen5w-vm-bench/firmware/rootfs.tar.gz -C /mnt/gen5w-rootfs .
 sudo umount /mnt/gen5w-rootfs
-sudo chown "$USER:$USER" ~/ioniq5-gen5w_l-vm/firmware/rootfs.tar.gz
+sudo chown "$USER:$USER" ~/gen5w-vm-bench/firmware/rootfs.tar.gz
 ```
 
 *(If your extracted rootfs is a SquashFS image, extract it with `sudo unsquashfs -d /tmp/fw-root /path/to/rootfs.sqsh` and run `sudo tar --numeric-owner -czpf ... -C /tmp/fw-root .`.)*
@@ -152,7 +147,7 @@ Without `/navi/system/system/new_gui/`, the head unit still boots, but Home Scre
 By default, upstream emulates a Hyundai IONIQ 5 (`car_type=49`). If you own another Gen5W_L vehicle (such as a Hyundai **IONIQ 6**, `car_type=55`), upstream's `tools/carlog.py` can generate `config/profiles/car.conf` and `config/profiles/car.json` from your unit's hardware info / boot log so `PROFILE=car` reports your car's exact variant coding (`car_type`, `CAN_TYPE`, `SCREEN_W`/`SCREEN_H`, `MICOM_PARAMS`):
 
 ```bash
-cd ~/ioniq5-gen5w_l-vm
+cd ~/gen5w-vm-bench
 # Follow tools/carlog.py --help to generate config/profiles/car.conf + car.json
 python3 tools/carlog.py --help
 ```
@@ -160,7 +155,7 @@ python3 tools/carlog.py --help
 ### Verify All Host & Firmware Inputs
 
 ```bash
-cd ~/ioniq5-gen5w_l-vm
+cd ~/gen5w-vm-bench
 ./scripts/check_firmware.sh
 ```
 
@@ -173,11 +168,11 @@ Every required check (`docker`, `qemu-system-x86_64`, `sgdisk`, `dmsetup`, `/dev
 Run the full upstream build once on the Linux KVM host:
 
 ```bash
-cd ~/ioniq5-gen5w_l-vm
+cd ~/gen5w-vm-bench
 make
 ```
 
-What `make` builds under `~/ioniq5-gen5w_l-vm/build/` (takes ~15–20 minutes on the first run; cached afterward):
+What `make` builds under `~/gen5w-vm-bench/build/` (takes ~15–20 minutes on the first run; cached afterward):
 
 | Output | Script | What It Does |
 |---|---|---|
@@ -193,22 +188,22 @@ What `make` builds under `~/ioniq5-gen5w_l-vm/build/` (takes ~15–20 minutes on
 
 ## 5. Unpacking `build/rootfs-ro/` for Offline MCP Static Analysis
 
-The four offline static-analysis MCP tools (`rootfs_find`, `rootfs_grep`, `rootfs_read`, `rootfs_binary_info`) read from `~/ioniq5-gen5w_l-vm/build/rootfs-ro/` directly on the Linux host — letting AI agents search QML, systemd units, Smack relabel rules, and ELF binaries **even while the VM is stopped**.
+The four offline static-analysis MCP tools (`rootfs_find`, `rootfs_grep`, `rootfs_read`, `rootfs_binary_info`) read from `~/gen5w-vm-bench/build/rootfs-ro/` directly on the Linux host — letting AI agents search QML, systemd units, Smack relabel rules, and ELF binaries **even while the VM is stopped**.
 
-Unpack `firmware/rootfs.tar.gz` once into `build/rootfs-ro/` without root-only ownership so `host/mcp_helper.py` can read every file without `sudo`:
+Unpack `firmware/rootfs.tar.gz` once into `build/rootfs-ro/` without root-only ownership so `tools/mcp_helper.py` can read every file without `sudo`:
 
 ```bash
-mkdir -p ~/ioniq5-gen5w_l-vm/build/rootfs-ro
-tar -xzf ~/ioniq5-gen5w_l-vm/firmware/rootfs.tar.gz \
-    -C ~/ioniq5-gen5w_l-vm/build/rootfs-ro \
+mkdir -p ~/gen5w-vm-bench/build/rootfs-ro
+tar -xzf ~/gen5w-vm-bench/firmware/rootfs.tar.gz \
+    -C ~/gen5w-vm-bench/build/rootfs-ro \
     --no-same-owner --no-same-permissions
-chmod -R u+rX ~/ioniq5-gen5w_l-vm/build/rootfs-ro
+chmod -R u+rX ~/gen5w-vm-bench/build/rootfs-ro
 ```
 
 Verify `mcp_helper.py` sees both trees cleanly:
 
 ```bash
-cd ~/ioniq5-gen5w_l-vm
+cd ~/gen5w-vm-bench
 python3 tools/mcp_helper.py status
 # Look for: "rootfs_ro_ready": true, "new_gui_ready": true
 ```
@@ -234,14 +229,14 @@ A brand-new overlay boots in **Factory Mode** showing *"Switch to User Mode"* (*
 3. Choose your language & confirm Driver 1 → the Home Screen renders.
 4. Immediately save a clean live checkpoint so you can roll back in ~2 seconds anytime:
    ```bash
-   cd ~/ioniq5-gen5w_l-vm
+   cd ~/gen5w-vm-bench
    ./tools/checkpoint.sh save clean_home
    ```
 
 Verify non-root guest shell access works without `sudo`:
 
 ```bash
-cd ~/ioniq5-gen5w_l-vm
+cd ~/gen5w-vm-bench
 ./tools/guest.sh 'uname -a; uptime; ls /rw_data'
 ```
 
@@ -269,7 +264,7 @@ sudo -n /usr/local/sbin/gen5w-vm-ctl fix-perms
 ```
 
 ### Optional: Testing Custom Boot Mods (`custom/`)
-Any mod placed under `~/ioniq5-gen5w_l-vm/custom/<name>/` (such as [LocalPaperAI/SBRIGATI](https://github.com/LocalPaperAI/SBRIGATI) `fastboot`) is built via `./scripts/build_mods.sh` + `./scripts/build_vmkit.sh` and toggled cleanly per boot with `--mods <name>` (or `vm_power(action="restart", mods="<name>")`) without modifying `emmc.img`.
+Any mod placed under `~/gen5w-vm-bench/custom/<name>/` (such as [LocalPaperAI/SBRIGATI](https://github.com/LocalPaperAI/SBRIGATI) `fastboot`) is built via `./scripts/build_mods.sh` + `./scripts/build_vmkit.sh` and toggled cleanly per boot with `--mods <name>` (or `vm_power(action="restart", mods="<name>")`) without modifying `emmc.img`.
 
 ### Optional: Wake-on-LAN (WOL)
 To wake a powered-off or sleeping Linux KVM host from your laptop on the same LAN:

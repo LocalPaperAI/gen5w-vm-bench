@@ -137,7 +137,7 @@ ssh vmuser@192.168.1.50 'sudo -n /usr/local/sbin/gen5w-vm-ctl start --profile ca
 | Symptom | Cause | Fix |
 |---|---|---|
 | `VNC auth failed` or blank screen in Metal viewer | VNC not enabled when QEMU started, or local port `15900` already occupied | Restart via `sudo -n /usr/local/sbin/gen5w-vm-ctl restart` (passes `VNC=127.0.0.1:0`), or set `VM_VNC_PORT=15901` |
-| `sudo: a password is required` over SSH | Host sudoers rule missing or `tools/*.sh` unpatched | Re-run `./host/install-host.sh ~/ioniq5-gen5w_l-vm` on the KVM host |
+| `sudo: a password is required` over SSH | Host sudoers rule missing | Re-run `./host/install-host.sh` on the KVM host |
 | `Permission denied` on `run/qmp.sock` or `run/dev.img` | VM was started manually with raw `sudo ./start.sh` instead of `gen5w-vm-ctl` | Run `sudo -n /usr/local/sbin/gen5w-vm-ctl fix-perms` |
 | Home Screen missing icons / broken theme | `/navi` partition not built | Copy `new_gui/` to `firmware/new_gui/` and run `./scripts/build_navi.sh` |
 | `pkg-config: sdl3 not found` on macOS | Homebrew SDL3 not installed or `PKG_CONFIG_PATH` not exported | `brew install sdl3 pkg-config` |

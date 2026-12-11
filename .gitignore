@@ -1,10 +1,23 @@
-# Local env & build artifacts
-.env
-build/
-client/build/
+# Generated VM builds & runtime state
+/build/
+/run/
+/client/build/
 __pycache__/
 *.pyc
 *.o
-*.png
-*.jpg
 .DS_Store
+
+# Local host credentials / env (never commit)
+.env
+
+# Firmware from your own car (never belongs in git)
+/firmware/*
+!/firmware/README.md
+
+# Local customizations / mods
+/custom/*
+!/custom/README.md
+
+# Logs & profiles taken from a real car (personal data — never commit)
+/carlogs
+/config/profiles/

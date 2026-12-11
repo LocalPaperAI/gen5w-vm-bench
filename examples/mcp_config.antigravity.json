@@ -7,7 +7,7 @@
       ],
       "env": {
         "GEN5W_VM_HOST": "vmuser@192.168.1.50",
-        "GEN5W_VM_DIR": "~/ioniq5-gen5w_l-vm",
+        "GEN5W_VM_DIR": "~/gen5w-vm-bench",
         "GEN5W_VM_PORT": "22"
       }
     }

@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 HOST = os.environ.get("GEN5W_VM_HOST", "").strip()
-VM_DIR = os.environ.get("GEN5W_VM_DIR", "~/ioniq5-gen5w_l-vm")
+VM_DIR = os.environ.get("GEN5W_VM_DIR", "~/gen5w-vm-bench")
 SSH_PORT = os.environ.get("GEN5W_VM_PORT", "22")
 MUX_PATH = f"/tmp/gen5w-mcp-mux-{os.getuid()}"
 

@@ -9,7 +9,7 @@
 | Variable | Required | Default | Description |
 |---|:---:|---|---|
 | `GEN5W_VM_HOST` | **Yes** | *(none)* | SSH target for the Linux KVM host (e.g. `vmuser@192.168.1.50`) |
-| `GEN5W_VM_DIR` | No | `~/ioniq5-gen5w_l-vm` | Path to the `ioniq5-gen5w_l-vm` checkout on the KVM host |
+| `GEN5W_VM_DIR` | No | `~/gen5w-vm-bench` | Path to the `ioniq5-gen5w_l-vm` checkout on the KVM host |
 | `GEN5W_VM_PORT` | No | `22` | SSH port on the KVM host |
 
 ---
@@ -28,7 +28,7 @@
       ],
       "env": {
         "GEN5W_VM_HOST": "vmuser@192.168.1.50",
-        "GEN5W_VM_DIR": "~/ioniq5-gen5w_l-vm",
+        "GEN5W_VM_DIR": "~/gen5w-vm-bench",
         "GEN5W_VM_PORT": "22"
       }
     }
@@ -41,7 +41,7 @@
 ```bash
 claude mcp add --scope user \
   -e GEN5W_VM_HOST="vmuser@192.168.1.50" \
-  -e GEN5W_VM_DIR="~/ioniq5-gen5w_l-vm" \
+  -e GEN5W_VM_DIR="~/gen5w-vm-bench" \
   gen5w-vm -- python3 /ABSOLUTE/PATH/TO/gen5w-vm-bench/mcp/gen5w_mcp_server.py
 ```
 

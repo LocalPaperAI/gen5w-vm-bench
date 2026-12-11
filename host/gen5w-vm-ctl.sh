@@ -12,7 +12,7 @@ if [[ -r "$CONF" ]]; then
     source "$CONF"
 fi
 VM_USER="${VM_USER:-${SUDO_USER:-}}"
-VM_ROOT="${VM_ROOT:-/home/${VM_USER}/ioniq5-gen5w_l-vm}"
+VM_ROOT="${VM_ROOT:-/home/${VM_USER}/gen5w-vm-bench}"
 
 [[ -n "$VM_USER" && -d "$VM_ROOT" ]] || {
     echo "!! Configure VM_USER and VM_ROOT in $CONF (run host/install-host.sh)" >&2

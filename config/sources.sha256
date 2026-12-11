@@ -1,0 +1,18 @@
+# sha256 of the third-party source tarballs named by the versions in config/unit.conf ("build inputs").
+# scripts/fetch_sources.sh checks every download and every cached file against this list before a
+# build uses it; the build containers check once more.  Format as written by sha256sum: hash, two
+# spaces, file name; exactly one line per file.
+# For a new version take the hash from what upstream publishes (the places named below), not from
+# the file that was just downloaded.  The values below were also compared with the tarballs in
+# build/src-cache on 2026-11-16: all five matched.
+
+# confirmed 2026-11-16 in the PGP-signed list https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc
+33a7acd79f04b8799c42884572dc2edb75b1cd584b1d32d468d1db11024eb3bc  linux-6.1.123.tar.xz
+# confirmed 2026-11-16 in the release notes https://docs.mesa3d.org/relnotes/20.3.5.html
+909a72df63dfa3c0844ccf44a26ac028d148297ed333ab51560893923d7691ce  mesa-20.3.5.tar.xz
+# confirmed 2026-11-16 in the release announcement https://lists.freedesktop.org/archives/wayland-devel/2020-February/041207.html
+4675a79f091020817a98fd0484e7208c8762242266967f55a67776936c2e294d  wayland-1.18.0.tar.xz
+# confirmed 2026-11-16 in the release announcement https://lists.freedesktop.org/archives/wayland-devel/2020-February/041269.html
+9782b7a1a863d82d7c92478497d13c758f52e7da4f197aa16443f73de77e4de7  wayland-protocols-1.20.tar.xz
+# confirmed 2026-11-16 in the release announcement https://lists.freedesktop.org/archives/dri-devel/2020-November/285471.html
+3fe0affdba6460166a7323290c18cf68e9b59edcb520722826cb244e9cb50222  libdrm-2.4.103.tar.xz
