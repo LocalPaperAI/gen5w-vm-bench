@@ -287,11 +287,39 @@ def resolve_in_tree(base, rel_path, follow_symlinks=True):
     return final
 
 
+def dump_list_json(meta, key, items):
+    """Valid multi-line JSON with 1 item per line (jq-valid AND line-preview/grep friendly)."""
+    parts = ["{"]
+    for k, v in meta.items():
+        parts.append(f"  {json.dumps(k)}: {json.dumps(v)},")
+    if not items:
+        parts.append(f"  {json.dumps(key)}: []")
+    else:
+        parts.append(f"  {json.dumps(key)}: [")
+        for idx, item in enumerate(items):
+            comma = "," if idx + 1 < len(items) else ""
+            parts.append(f"    {json.dumps(item)}{comma}")
+        parts.append("  ]")
+    parts.append("}")
+    return "\n".join(parts)
+
+
 def load_smack_map():
-    """Parse /etc/smack-relabel-ro.sh from ROOTFS_DIR -> {rel_path: (attr, label)}."""
+    """Parse /etc/smack-relabel-ro.sh from ROOTFS_DIR -> {rel_path: (attr, label)} with /dev/shm cache."""
     lst = os.path.join(ROOTFS_DIR, "etc", "smack-relabel-ro.sh")
     if not os.path.isfile(lst):
         return {}
+    st = os.stat(lst)
+    cache_key = f"{st.st_ino}:{st.st_size}:{st.st_mtime_ns}"
+    os.makedirs(SHM_DIR, exist_ok=True)
+    cache_path = os.path.join(SHM_DIR, "smack_map_cache.json")
+    try:
+        cached = json.loads(open(cache_path, encoding="utf-8").read())
+        if cached.get("key") == cache_key:
+            return {k: tuple(v) for k, v in cached["map"].items()}
+    except Exception:
+        pass
+
     text = open(lst, encoding="utf-8", errors="replace").read()
     entries = {n: (f, l) for n, f, l in re.findall(r'^\s*(APP_\w+)=\(\s*"([^"]+)"\s+"([^"]+)"\s*\)', text, re.M)}
 
@@ -310,15 +338,46 @@ def load_smack_map():
             if m in entries:
                 f, l = entries[m]
                 out[f"{d}/{f}"] = ("SMACK64EXEC", l)
+
+    try:
+        tmp = f"{cache_path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as cf:
+            json.dump({"key": cache_key, "map": out}, cf)
+        os.replace(tmp, cache_path)
+    except OSError:
+        pass
     return out
 
 
 def sha256_file(path):
+    st = os.stat(path)
+    ckey = f"{path}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}"
+    os.makedirs(SHM_DIR, exist_ok=True)
+    cpath = os.path.join(SHM_DIR, "sha256_cache.json")
+    cache = {}
+    try:
+        cache = json.loads(open(cpath, encoding="utf-8").read())
+        if ckey in cache:
+            return cache[ckey]
+    except Exception:
+        cache = {}
+
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 16), b""):
+        for chunk in iter(lambda: f.read(1 << 18), b""):
             h.update(chunk)
-    return h.hexdigest()
+    digest = h.hexdigest()
+    try:
+        if len(cache) > 4000:
+            cache = {}
+        cache[ckey] = digest
+        tmp = f"{cpath}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as cf:
+            json.dump(cache, cf)
+        os.replace(tmp, cpath)
+    except OSError:
+        pass
+    return digest
 
 
 # ---- Subcommands ----
@@ -424,7 +483,7 @@ def cmd_status(args):
         info["guest_rc"] = rc
         info["guest_info"] = out if rc == 0 else (out + err)
 
-    print(json.dumps(info))
+    print(json.dumps(info, indent=2))
 
 
 def cmd_power(args):
@@ -608,7 +667,19 @@ def cmd_rootfs_find(args):
         if truncated:
             break
 
-    print(json.dumps({"tree": args.tree, "count": len(matches), "truncated": truncated, "matches": matches}))
+    print(dump_list_json(
+        {"tree": args.tree, "subpath": args.subpath or "/", "count": len(matches), "truncated": truncated},
+        "matches",
+        matches,
+    ))
+
+
+GREP_BINARY_EXCLUDES = (
+    "*.so", "*.so.*", "*.a", "*.o", "*.mp4", "*.png", "*.jpg", "*.jpeg",
+    "*.gif", "*.bmp", "*.ico", "*.wav", "*.pcm", "*.ogg", "*.mp3",
+    "*.ttf", "*.otf", "*.qm", "*.tar", "*.gz", "*.tgz", "*.xz", "*.zip",
+    "*.itz", "*.bin", "*.glo", "*.dlt", "*.db", "*.sqlite*", "*.core",
+)
 
 
 def cmd_rootfs_grep(args):
@@ -621,28 +692,60 @@ def cmd_rootfs_grep(args):
         argv.append("-F")
     else:
         argv.append("-E")
-    if args.context_lines and int(args.context_lines) > 0:
-        argv += ["-C", str(int(args.context_lines))]
+    ctx = int(args.context_lines or 0)
+    if ctx > 0:
+        argv += ["-C", str(ctx)]
     if args.glob:
         argv += [f"--include={args.glob}"]
+    else:
+        for ex in GREP_BINARY_EXCLUDES:
+            argv.append(f"--exclude={ex}")
+        for exd in ("fonts", "StationLogo"):
+            argv.append(f"--exclude-dir={exd}")
     argv += ["--", args.query, start]
 
-    p = subprocess.run(argv, capture_output=True, text=True, timeout=30)
-    lines = p.stdout.splitlines()
-    limit = int(args.max_matches)
-    truncated = len(lines) > limit
+    limit = max(1, int(args.max_matches))
     prefix = base.rstrip("/")
     cleaned = []
-    for l in lines[:limit]:
-        if l.startswith(prefix):
-            l = l[len(prefix):]
-        cleaned.append(l[:400])
-    print(json.dumps({
-        "tree": args.tree,
-        "total_lines": len(lines),
-        "truncated": truncated,
-        "matches": cleaned,
-    }))
+    truncated = False
+
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    deadline = time.monotonic() + 28.0
+    try:
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            if time.monotonic() > deadline:
+                truncated = True
+                proc.terminate()
+                break
+            l = raw_line.rstrip("\r\n")
+            if l.startswith(prefix):
+                l = l[len(prefix):]
+            if len(cleaned) < limit:
+                cleaned.append(l[:400])
+            else:
+                truncated = True
+                proc.terminate()
+                break
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+    print(dump_list_json(
+        {
+            "tree": args.tree,
+            "subpath": args.subpath or "/",
+            "returned_lines": len(cleaned),
+            "truncated": truncated,
+        },
+        "matches",
+        cleaned,
+    ))
 
 
 def cmd_rootfs_read(args):
@@ -669,25 +772,22 @@ def cmd_rootfs_read(args):
             "sha256": sha,
             "smack": smack,
             "binary": True,
-            "note": "Binary file — use rootfs_binary_info for ELF/strings inspection.",
-        }))
+            "note": "Binary file — use rootfs_binary_info, rootfs_disasm, or rootfs_pull.",
+        }, indent=2))
         return
 
     all_lines = data.decode("utf-8", errors="replace").splitlines()
     s_line = max(1, int(args.start_line))
     e_line = min(len(all_lines), int(args.end_line))
+    smack_str = f"{smack[0]}={smack[1]}" if smack else "none"
+    sym_str = f"  symlink->{sym_target}" if sym_target else ""
+    header = (
+        f"# path: /{rel_clean}{sym_str}  (tree={args.tree}, size={st.st_size}, "
+        f"mode={oct(stat.S_IMODE(st.st_mode))}, smack={smack_str})\n"
+        f"# sha256: {sha}  lines: {s_line}-{e_line} of {len(all_lines)}"
+    )
     numbered = [f"{i}: {all_lines[i - 1]}" for i in range(s_line, e_line + 1)]
-    print(json.dumps({
-        "path": "/" + rel_clean,
-        "symlink_target": sym_target,
-        "size": st.st_size,
-        "mode": oct(stat.S_IMODE(st.st_mode)),
-        "sha256": sha,
-        "smack": smack,
-        "total_lines": len(all_lines),
-        "range": [s_line, e_line],
-        "content": "\n".join(numbered),
-    }))
+    print(header + ("\n" + "\n".join(numbered) if numbered else ""))
 
 
 def cmd_rootfs_binary_info(args):
@@ -718,7 +818,7 @@ def cmd_rootfs_binary_info(args):
         info["dynamic"] = dyn_lines
 
     if args.symbol_filter:
-        p_sym = subprocess.run(["readelf", "--dyn-syms", "-W", host], capture_output=True, text=True, timeout=15)
+        p_sym = subprocess.run(["readelf", "--dyn-syms", "-C", "-W", host], capture_output=True, text=True, timeout=15)
         rx = re.compile(args.symbol_filter, re.IGNORECASE)
         syms = [l.strip() for l in p_sym.stdout.splitlines() if rx.search(l)]
         info["symbols_total"] = len(syms)
@@ -731,7 +831,182 @@ def cmd_rootfs_binary_info(args):
         info["strings_total"] = len(strs)
         info["strings"] = strs[:max_lines]
 
-    print(json.dumps(info))
+    print(json.dumps(info, indent=2))
+
+
+def cmd_rootfs_disasm(args):
+    """Fast targeted ELF disassembly & RIP-relative string xref search directly on the Linux KVM host."""
+    base = tree_base("rootfs")
+    host = resolve_in_tree(base, args.path, follow_symlinks=True)
+    if not os.path.isfile(host):
+        sys.exit(f"Not a file: {args.path}")
+    rel_clean = "/" + os.path.relpath(host, base)
+    max_lines = max(20, min(1500, int(args.max_lines)))
+    max_funcs = max(1, min(15, int(args.max_funcs)))
+
+    out_sections = [f"# rootfs_disasm path={rel_clean}"]
+
+    def parse_hex_addr(val):
+        s = str(val).strip().lower()
+        return int(s, 16) if not s.startswith("0x") else int(s, 16)
+
+    if args.start_addr:
+        sa = parse_hex_addr(args.start_addr)
+        ea = parse_hex_addr(args.stop_addr) if args.stop_addr else (sa + 0x200)
+        if ea <= sa:
+            ea = sa + 0x200
+        if ea - sa > 0x10000:
+            ea = sa + 0x10000
+        cmd = [
+            "objdump", "-d", "-C", "-M", "intel",
+            f"--start-address=0x{sa:x}",
+            f"--stop-address=0x{ea:x}",
+            host,
+        ]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        lines = [l for l in p.stdout.splitlines() if l.strip()]
+        out_sections.append(f"## range 0x{sa:x}..0x{ea:x} (lines={min(len(lines), max_lines)}/{len(lines)})")
+        out_sections.extend(lines[:max_lines])
+
+    if args.symbol:
+        rx = re.compile(args.symbol, re.IGNORECASE)
+        matched = []
+        seen_addrs = set()
+        for nm_flags in (["-C", "-D", "--defined-only", "-S"], ["-C", "--defined-only", "-S"]):
+            p_nm = subprocess.run(["nm"] + nm_flags + [host], capture_output=True, text=True, timeout=15)
+            if p_nm.returncode != 0:
+                continue
+            for line in p_nm.stdout.splitlines():
+                if not rx.search(line):
+                    continue
+                parts = line.split(None, 3)
+                if len(parts) == 4 and len(parts[1]) >= 8 and all(c in "0123456789abcdefABCDEF" for c in parts[1]):
+                    addr = int(parts[0], 16)
+                    sz = max(0x40, min(0x2000, int(parts[1], 16) or 0x180))
+                    sym_type, sym_name = parts[2], parts[3]
+                elif len(parts) >= 3 and all(c in "0123456789abcdefABCDEF" for c in parts[0]):
+                    addr = int(parts[0], 16)
+                    sz = 0x180
+                    sym_type, sym_name = parts[1], " ".join(parts[2:])
+                else:
+                    continue
+                if sym_type.lower() not in ("t", "w", "i") or addr == 0 or addr in seen_addrs:
+                    continue
+                seen_addrs.add(addr)
+                matched.append((addr, sz, sym_name))
+
+        if not matched:
+            # Also check PLT stubs for imported calls
+            p_plt = subprocess.run(
+                ["objdump", "-d", "-C", "-M", "intel", "-j", ".plt", "-j", ".plt.got", host],
+                capture_output=True, text=True, timeout=12,
+            )
+            plt_hits = [l for l in p_plt.stdout.splitlines() if rx.search(l)]
+            out_sections.append(f"## symbol /{args.symbol}/: 0 defined functions matched (PLT hits: {len(plt_hits)})")
+            out_sections.extend(plt_hits[:max_lines])
+        else:
+            out_sections.append(f"## symbol /{args.symbol}/: {len(matched)} defined function(s) matched (showing {min(len(matched), max_funcs)})")
+            lines_budget = max_lines
+            for addr, sz, sym_name in matched[:max_funcs]:
+                if lines_budget <= 0:
+                    break
+                cmd = [
+                    "objdump", "-d", "-C", "-M", "intel",
+                    f"--start-address=0x{addr:x}",
+                    f"--stop-address=0x{addr + sz:x}",
+                    host,
+                ]
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                flines = [l for l in p.stdout.splitlines() if l.strip() and not l.startswith(host) and "file format" not in l]
+                take = flines[:lines_budget]
+                out_sections.append(f"--- {sym_name} @ 0x{addr:x} (size=0x{sz:x}) ---")
+                out_sections.extend(take)
+                lines_budget -= len(take)
+
+    if args.string_xref:
+        # Locate virtual address(es) of matching strings in ELF sections, then scan objdump RIP-relative comments (# <vma>)
+        p_sec = subprocess.run(["readelf", "-S", "-W", host], capture_output=True, text=True, timeout=10)
+        sec_ranges = []
+        for line in p_sec.stdout.splitlines():
+            m = re.search(r"\[\s*\d+\]\s+(\.\S+)\s+\S+\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)", line)
+            if m and m.group(1) in (".rodata", ".data", ".data.rel.ro", ".dynstr"):
+                vma = int(m.group(2), 16)
+                off = int(m.group(3), 16)
+                sz = int(m.group(4), 16)
+                if vma > 0 and sz > 0:
+                    sec_ranges.append((m.group(1), vma, off, sz))
+
+        p_str = subprocess.run(["strings", "-t", "x", "-n", "4", host], capture_output=True, text=True, timeout=20)
+        rx_s = re.compile(args.string_xref, re.IGNORECASE)
+        target_vmas = {}
+        for line in p_str.stdout.splitlines():
+            if not rx_s.search(line):
+                continue
+            parts = line.lstrip().split(" ", 1)
+            if len(parts) != 2:
+                continue
+            foff = int(parts[0], 16)
+            sval = parts[1][:120]
+            for sname, vma, off, sz in sec_ranges:
+                if off <= foff < off + sz:
+                    svma = vma + (foff - off)
+                    target_vmas[f"{svma:x}"] = (svma, sname, sval)
+                    if len(target_vmas) >= 12:
+                        break
+            if len(target_vmas) >= 12:
+                break
+
+        if not target_vmas:
+            out_sections.append(f"## string_xref /{args.string_xref}/: no matching strings in .rodata/.data")
+        else:
+            out_sections.append(f"## string_xref /{args.string_xref}/: located {len(target_vmas)} string VMA(s)")
+            for hx, (svma, sname, sval) in target_vmas.items():
+                out_sections.append(f"  0x{hx} ({sname}): {json.dumps(sval)}")
+            addr_alt = "|".join(re.escape(hx) for hx in target_vmas)
+            xref_rx = re.compile(rf"#\s*(?:0x)?({addr_alt})\b", re.IGNORECASE)
+            proc = subprocess.Popen(
+                ["objdump", "-d", "-C", "-M", "intel", "-j", ".text", host],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace",
+            )
+            cur_func = "<.text>"
+            hits = []
+            try:
+                assert proc.stdout is not None
+                for raw in proc.stdout:
+                    if raw.endswith(":\n") and "<" in raw:
+                        cur_func = raw.strip()
+                    elif "#" in raw:
+                        m = xref_rx.search(raw)
+                        if m:
+                            hx = m.group(1).lower()
+                            _, _, sval = target_vmas[hx]
+                            hits.append(f"  in {cur_func} -> {raw.strip()}  ;; {json.dumps(sval)}")
+                            if len(hits) >= min(max_lines, 60):
+                                proc.terminate()
+                                break
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+            out_sections.append(f"  RIP-relative code xrefs found: {len(hits)}")
+            out_sections.extend(hits)
+
+    print("\n".join(out_sections))
+
+
+def cmd_rootfs_tar(args):
+    """Stream requested rootfs/new_gui files or directories as gzipped tar on stdout."""
+    base = tree_base(args.tree)
+    rel_items = []
+    for p in args.paths:
+        host = resolve_in_tree(base, p, follow_symlinks=True)
+        if not os.path.exists(host):
+            sys.exit(f"Path not found in {args.tree}: {p}")
+        rel_items.append(os.path.relpath(host, base))
+    tar_cmd = ["tar", "-C", base, "-czf", "-"] + rel_items
+    p = subprocess.run(tar_cmd, stdout=sys.stdout.buffer, stderr=subprocess.PIPE, timeout=60)
+    if p.returncode != 0:
+        sys.exit(p.stderr.decode("utf-8", errors="replace").strip() or f"tar failed rc={p.returncode}")
 
 
 def main():
@@ -809,6 +1084,21 @@ def main():
     p_rb.add_argument("--min-str-len", type=int, default=5)
     p_rb.add_argument("--max-lines", type=int, default=120)
     p_rb.set_defaults(func=cmd_rootfs_binary_info)
+
+    p_rd = sub.add_parser("rootfs-disasm")
+    p_rd.add_argument("--path", required=True)
+    p_rd.add_argument("--symbol", default="")
+    p_rd.add_argument("--start-addr", default="")
+    p_rd.add_argument("--stop-addr", default="")
+    p_rd.add_argument("--string-xref", default="")
+    p_rd.add_argument("--max-funcs", type=int, default=5)
+    p_rd.add_argument("--max-lines", type=int, default=220)
+    p_rd.set_defaults(func=cmd_rootfs_disasm)
+
+    p_rt = sub.add_parser("rootfs-tar")
+    p_rt.add_argument("--tree", default="rootfs", choices=["rootfs", "new_gui"])
+    p_rt.add_argument("paths", nargs="+")
+    p_rt.set_defaults(func=cmd_rootfs_tar)
 
     args = ap.parse_args()
     args.func(args)
